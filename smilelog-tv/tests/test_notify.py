@@ -214,6 +214,34 @@ class Speech(unittest.TestCase):
         self.assertEqual(notify_tts.normalize("Phôi ZR-98 của PHẠM B đã QC, mã AB12"),
                          "Phôi ZR-98 của Phạm B đã QC, mã AB12")
 
+    def test_case_codes_are_not_read(self):
+        for raw, spoken in (
+            ("An đã bình luận trên đơn KH999.26001.A: xem lại", "An đã bình luận trên đơn: xem lại"),
+            ("đơn KH999.26001.A1, Nguyễn Văn A.", "đơn, Nguyễn Văn A."),
+            ("Việc mới: Thiết kế · KH999.26001.1 · Nguyễn Văn A.", "Việc mới: Thiết kế · Nguyễn Văn A."),
+            ("Thông báo: Sắp tới hạn. KH999.26001 · Thiết kế còn 2 giờ.", "Thông báo: Sắp tới hạn. Thiết kế còn 2 giờ."),
+            ("Thông báo: Chưa xong: BS999.26001.A. Mời xem.", "Thông báo: Chưa xong. Mời xem."),
+            ("Đổi vật liệu. Lý do: hỏng. Ca KH 999.26001.A", "Đổi vật liệu. Lý do: hỏng."),
+            ("Ca KH999.26001.A (Nguyễn Văn A) đã giao.", "Ca (Nguyễn Văn A) đã giao."),
+            ("Làm lại theo ca (KH999.26001) hôm trước", "Làm lại theo ca hôm trước"),
+        ):
+            self.assertEqual(notify_tts.strip_case_codes(raw), spoken, raw)
+
+    def test_other_codes_and_numbers_are_kept(self):
+        text = "Phôi ZR-98 (A2) còn 3.5, hạn 5/12/2026 08:30. Phòng khám KH999, ticket 10233, giá 1.500000."
+        self.assertEqual(notify_tts.strip_case_codes(text, {"orderNumber": None}), text)
+        self.assertEqual(notify_tts.strip_case_codes("còn 12 ca, đơn 12", {"orderNumber": "12"}), "còn 12 ca, đơn 12")
+
+    def test_order_number_from_params_is_dropped_in_any_format(self):
+        item = {"severity": 1, "titleKey": "notifications.messages.orderEditRequested.title",
+                "messageKey": "notifications.messages.orderEditRequested.message",
+                "params": {"userName": "An", "orderNumber": "X-2026/7", "preview": "đổi màu KH999.26002.B"}}
+        for engine in ("piper", "vieneu"):
+            self.assertEqual(notify_tts.speech_text(item, engine),
+                             "Thông báo: Đề nghị sửa đơn. An đề nghị sửa đơn: đổi màu", engine)
+        raw = {"severity": 1, "title": "Đã giao", "message": "Ca C-77 đã giao.", "params": {"orderCode": "C-77"}}
+        self.assertEqual(notify_tts.speech_text(raw), "Thông báo: Đã giao. Ca đã giao.")
+
     def test_split_sentences_keeps_short_lead_with_next(self):
         self.assertEqual(notify_tts.split_sentences(
             "Cảnh báo: lỗi. Máy phay số 2 dừng giữa chừng khi đang phay. Vui lòng kiểm tra."),

@@ -107,6 +107,8 @@ Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/
 
 ### Đọc thông báo và giọng đọc
 
+Quy tắc đọc: **không đọc mã số ca** (dạng `KH999.26001.A`), kể cả khi mã nằm trong bình luận hay lý do; popup trên màn hình giữ nguyên.
+
 Hai giọng đọc, đều chạy ngay trên máy:
 
 | Giọng | Đặc điểm |

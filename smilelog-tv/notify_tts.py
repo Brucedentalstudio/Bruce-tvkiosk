@@ -175,6 +175,38 @@ def normalize(text):
     return WORD.sub(fix, text)
 
 
+# Mã số ca: <mã phòng khám>.<năm + số thứ tự>[.<đợt>], ví dụ KH999.26001.A. Mã cũ có thể viết "KH 999".
+CASE_CODE = re.compile(
+    r"(?<![\w.])(?:(?:KH|BS|KL)\s?|[A-Z]{2,4})\d{1,5}\.\d{5,8}(?:\.[A-Z0-9]{1,5})?(?!\w)", re.IGNORECASE)
+# Dọn chỗ trống sau khi bỏ mã, theo thứ tự.
+TIDY = (
+    (r"\(\s*\)", ""),                                    # ngoặc rỗng
+    (r"·(?:\s*·)+", "·"),                                # "Thiết kế · <mã> · tên"
+    (r"(^|[.!?:])\s*·", r"\1"),                          # câu mở đầu bằng "<mã> · "
+    (r"(?<=[.!?])\s*(?:Ca|Đơn)(?=\s*(?:[.!?]|$))", ""),  # còn trơ chữ "Ca" của "... Ca <mã>"
+    (r"\s*[:,·–-]+(?=\s*(?:[.!?]|$))", ""),              # "chưa xong: <mã>"
+    (r"\s+(?=[,.:;!?)])", ""),
+    (r"\.(?:\s*\.)+", "."),
+    (r"\s{2,}", " "),
+)
+
+
+def strip_case_codes(text, params=None):
+    """Bỏ mã số ca khỏi câu đọc: nghe đọc từng chữ số vừa dài vừa không ai nhớ. Popup không đổi."""
+    original = text
+    # Số đơn máy chủ gửi kèm: bỏ đúng chuỗi đó, kể cả khi không theo khuôn thường gặp.
+    for key in ("orderNumber", "orderCode"):
+        value = str((params or {}).get(key) or "").strip()
+        if len(value) >= 3 and any(c.isdigit() for c in value):
+            text = re.sub(rf"(?<![\w.]){re.escape(value)}(?!\.?\w)", "", text)
+    text = CASE_CODE.sub("", text)  # mã nằm trong câu thô, bình luận, lý do
+    if text == original:
+        return text
+    for pattern, replacement in TIDY:
+        text = re.sub(pattern, replacement, text)
+    return text.strip()
+
+
 def speech_text(item, engine="piper"):
     """Một thông báo -> câu cần đọc. item: dict id/title/message/severity/titleKey/messageKey/params."""
     severity = SEVERITY_NAMES.get(item.get("severity"), "Info")
@@ -183,6 +215,7 @@ def speech_text(item, engine="piper"):
     title = resolve(item.get("titleKey"), params, engine) or item.get("title") or ""
     message = resolve(item.get("messageKey"), params, engine) or item.get("message") or ""
     text = template.replace("{Title}", str(title)).replace("{Message}", str(message))
+    text = strip_case_codes(text, params)
     return normalize(text) if engine == "vieneu" else text
 
 
