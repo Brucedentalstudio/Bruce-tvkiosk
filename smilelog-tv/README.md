@@ -95,7 +95,7 @@ Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/
 
 | Mục | Chỉnh được |
 |---|---|
-| Âm thanh | Cổng phát tiếng, công tắc tiếng cổng HDMI, độ to giọng đọc, phát câu thử |
+| Âm thanh | Cổng phát tiếng, công tắc tiếng cổng HDMI, loa Bluetooth, độ to giọng đọc, phát câu thử |
 | Đọc thông báo | Bật/tắt, mức đọc (tất cả, cảnh báo trở lên, chỉ khẩn cấp), giờ yên lặng, nhịp kiểm tra, thời gian popup |
 | Giọng đọc | Tự động, VieNeu hoặc Piper; model và giọng VieNeu; nghe thử |
 | Màn hình | Chế độ, màn chờ chống lưu ảnh, làm tối ban đêm, Kho việc tự xoay bước |
@@ -104,6 +104,19 @@ Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/
 - Đặt mã PIN (4 đến 8 số) để người đi ngang không đổi được. Quên mã: `sudo smilelog-tv pin reset`. Mã PIN chỉ khoá trang Cài đặt; nút đổi chế độ và phím tắt vẫn dùng như cũ.
 - `SHOW_SWITCH_BUTTON="no"` ẩn nút ⇄ thì cũng không vào được trang này.
 - Công tắc tiếng cổng HDMI hay bị dịch vụ âm thanh của hệ điều hành tắt (mỗi lần có phiên đăng nhập mới, ví dụ SSH). Đang để **Bật** thì máy tự bật lại ngay trước mỗi lần đọc.
+
+### Loa Bluetooth
+
+1. Trang Cài đặt, mục **Âm thanh**: gạt **Loa Bluetooth** sang Bật rồi bấm **Lưu**. Lần đầu máy tải và cài BlueZ cùng BlueALSA (khoảng 1 phút, cần mạng).
+2. Đưa loa vào chế độ ghép đôi, bấm **Tìm loa**, rồi **Ghép đôi** ở dòng tên loa.
+3. Loa vừa ghép được chọn sẵn làm cổng phát: bấm **Lưu**, rồi **Phát câu thử**.
+
+- Loa tắt, hết pin hoặc để xa thì máy **tự đọc ra HDMI**, không mất thông báo. Có loa lại thì tự dùng lại loa (thử nối lại cách nhau ít nhất 1 phút).
+- Máy cần có Bluetooth (mini PC có card Wi-Fi/Bluetooth, hoặc USB Bluetooth). Không có thì mục này không hiện.
+- Loa cần nhập mã PIN khi ghép đôi thì không ghép được trên trang này.
+- Máy không hiện ra cho thiết bị khác tìm, và không nhận nhạc từ điện thoại.
+- Đặt mã PIN trang Cài đặt nếu không muốn người đi ngang ghép loa khác.
+- Nhật ký: `sudo journalctl -u bluetooth -u bluealsa -u smilelog-tv-control -n 40`.
 
 ### Đọc thông báo và giọng đọc
 
@@ -302,7 +315,7 @@ sudo smilelog-tv doctor     # kiểm tra máy, gửi kết quả cho người h�
 sudo smilelog-tv update     # cập nhật ngay từ GitHub
 sudo smilelog-tv printer list  # máy in (add TÊN IP | default TÊN | test)
 sudo smilelog-tv pin reset  # quên mã PIN của trang Cài đặt
-sudo smilelog-tv-voices     # cài lại giọng đọc (khi lần cài trước mất mạng)
+sudo smilelog-tv-voices     # cài lại giọng đọc và Bluetooth (khi lần cài trước mất mạng)
 sudo journalctl -u smilelog-tv-control -n 20  # nhật ký phím tắt và nút nổi
 sudo smilelog-tv screen off # tắt TV ngay (screen on để bật)
 sudo ./install.sh           # chạy lại sau khi sửa /etc/smilelog-tv.conf

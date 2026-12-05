@@ -1,5 +1,5 @@
 #!/bin/bash
-# smilelog-tv-voices: cài giọng đọc thông báo theo /etc/smilelog-tv.conf và bật/tắt dịch vụ VieNeu.
+# smilelog-tv-voices: cài giọng đọc thông báo và Bluetooth theo /etc/smilelog-tv.conf, bật/tắt dịch vụ.
 #   sudo smilelog-tv-voices
 # install.sh và trang Cài đặt trên TV gọi lệnh này trong unit riêng smilelog-tv-voices (chạy nền, vì
 # lần đầu tải 1 đến 2 GB). Chạy lại nhiều lần được: thứ đã có thì bỏ qua. VieNeu lỗi thì vẫn còn Piper.
@@ -15,6 +15,7 @@ TTS_HOME=/var/lib/smilelog-tv-tts # của tài khoản smilelog-tts: model tải
 TTS_USER=smilelog-tts
 TTS_BIN=/usr/local/bin/smilelog-tv-tts
 UNIT=/etc/systemd/system/smilelog-tv-tts.service
+BT_OVERRIDE=/etc/systemd/system/bluealsa.service.d/smilelog-tv.conf
 
 [ "$(id -u)" -eq 0 ] || { echo "Cần chạy bằng sudo" >&2; exit 1; }
 
@@ -24,6 +25,7 @@ load_conf() {
   ENABLED=${NOTIFY_ENABLED:-no}
   ENGINE=${NOTIFY_ENGINE:-auto}
   MODEL=${NOTIFY_VIENEU_MODEL:-nano}
+  BLUETOOTH=${NOTIFY_BLUETOOTH:-no}
   case "$MODEL" in nano | turbo) ;; *) MODEL=nano ;; esac
 }
 
@@ -55,6 +57,36 @@ install_piper() {
       echo "Không tải được $voice$suffix: kiểm tra mạng rồi chạy lại"
     fi
   done
+}
+
+# Loa Bluetooth: BlueZ để ghép đôi, BlueALSA để aplay phát ra loa.
+setup_bluetooth() {
+  if [ "$BLUETOOTH" != yes ]; then
+    # Chỉ tắt thứ chính lệnh này đã bật.
+    [ ! -e "$BT_OVERRIDE" ] || systemctl disable --now bluealsa.service bluetooth.service 2>/dev/null || true
+    return 0
+  fi
+  compgen -G '/sys/class/bluetooth/hci*' >/dev/null || { echo "Máy không có Bluetooth"; return 0; }
+  if ! command -v bluetoothctl >/dev/null || ! command -v bluealsa >/dev/null; then
+    echo "==> Cài Bluetooth cho loa không dây"
+    # Không kéo gói gợi ý: dịch vụ âm thanh của phiên đăng nhập mà quản loa thì tranh với BlueALSA.
+    local packages=(--no-install-recommends bluez bluez-alsa-utils libasound2-plugin-bluez)
+    # Danh sách gói cũ thì lần đầu không tải được: cập nhật rồi thử lại.
+    apt_install "${packages[@]}" || { apt-get update -q && apt_install "${packages[@]}"; } || return 1
+  fi
+  # Gói Debian bật sẵn cả chiều NHẬN nhạc từ điện thoại; kiosk chỉ phát ra loa.
+  local override
+  override=$'[Service]\nExecStart=\nExecStart=/usr/bin/bluealsa -S -p a2dp-source --keep-alive=5'
+  if [ "$override" != "$(cat "$BT_OVERRIDE" 2>/dev/null)" ]; then
+    install -d -m 755 "$(dirname "$BT_OVERRIDE")"
+    printf '%s\n' "$override" >"$BT_OVERRIDE"
+    systemctl daemon-reload
+    systemctl restart bluealsa.service 2>/dev/null || true
+  fi
+  systemctl disable --now bluealsa-aplay.service 2>/dev/null || true
+  # Đang chạy thì không mở lại: mở lại Bluetooth là loa rớt kết nối.
+  systemctl enable --now bluetooth.service bluealsa.service || return 1
+  echo "Bluetooth sẵn sàng"
 }
 
 stop_vieneu() {
@@ -180,11 +212,13 @@ flock 9
 rc=0
 while :; do
   load_conf
-  before="$ENABLED $ENGINE $MODEL"
+  before="$ENABLED $ENGINE $MODEL $BLUETOOTH"
   rc=0
+  # Bluetooth trước: nhanh, và không phụ thuộc việc tải giọng có xong hay không.
+  setup_bluetooth || { echo "Chưa cài được Bluetooth: chạy lại smilelog-tv-voices khi có mạng"; rc=1; }
   apply || rc=$?
   load_conf
-  [ "$ENABLED $ENGINE $MODEL" != "$before" ] || break
+  [ "$ENABLED $ENGINE $MODEL $BLUETOOTH" != "$before" ] || break
 done
-[ "$rc" -eq 0 ] || echo "Chưa cài được VieNeu (mã $rc): đang đọc bằng Piper, chạy lại smilelog-tv-voices khi có mạng"
+[ "$rc" -eq 0 ] || echo "Chưa cài xong (mã $rc), xem thông báo lỗi ở trên. Chạy lại smilelog-tv-voices khi có mạng"
 exit "$rc"

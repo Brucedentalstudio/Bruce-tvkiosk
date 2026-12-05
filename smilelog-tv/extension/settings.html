@@ -39,6 +39,23 @@
         <h2>Âm thanh</h2>
         <div class="label">Cổng phát tiếng</div>
         <div class="list" id="outputs"></div>
+        <div id="bt-box" hidden>
+          <div class="switch-row">
+            <div class="grow">
+              <div class="label">Loa Bluetooth</div>
+              <div class="hint">Phát ra loa không dây. Loa tắt hoặc để xa thì tự đọc ra HDMI.</div>
+            </div>
+            <button type="button" role="switch" class="switch" id="bt" aria-label="Loa Bluetooth"></button>
+          </div>
+          <div class="status" id="bt-status" role="status" hidden></div>
+          <button type="button" class="outline" id="bt-install" hidden>Cài lại</button>
+          <div id="bt-manage" hidden>
+            <div class="bt-list" id="bt-paired"></div>
+            <button type="button" class="outline" id="bt-scan">Tìm loa</button>
+            <div class="bt-list" id="bt-found"></div>
+          </div>
+          <div class="msg" id="bt-msg" role="status"></div>
+        </div>
         <div class="switch-row" id="hdmi-row">
           <div class="grow">
             <div class="label">Tiếng cổng HDMI</div>

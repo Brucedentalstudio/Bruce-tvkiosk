@@ -4,6 +4,7 @@
 Chỉ dùng thư viện chuẩn của Python 3; aplay, amixer, alsactl là chương trình ngoài (gói alsa-utils).
 """
 import array
+import itertools
 import math
 import os
 import re
@@ -57,6 +58,11 @@ def list_outputs(run=_run):
 
 def find_output(device, outputs):
     return next((o for o in outputs if o["id"] == device), None)
+
+
+def fallback_device(outputs):
+    """Cổng đọc thay khi loa Bluetooth mất: HDMI đang nối màn hình, không có thì cổng mặc định."""
+    return next((o["id"] for o in outputs if o["hdmi"] and o["connected"]), "")
 
 
 def hdmi_switch(device, outputs, run=_run):
@@ -129,6 +135,10 @@ def play(chunks, rate, device="", timeout=180):
     Lỗi (sai cổng, cổng đang bận, quá giờ) thì trả False.
     """
     output = ["-D", device] if device else []
+    if device.startswith("bluealsa"):
+        # Loa không dây hay nuốt mất đầu câu khi vừa thức: đệm nửa giây im lặng ở hai đầu.
+        silence = bytes(rate // 2 * 2)
+        chunks = itertools.chain([silence], chunks, [silence])
     try:
         proc = subprocess.Popen(["aplay", "-q", *output, "-r", str(rate), "-f", "S16_LE", "-t", "raw", "-"],
                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

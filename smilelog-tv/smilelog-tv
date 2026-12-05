@@ -487,7 +487,7 @@ cmd_update() {
       git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null | bash -n 2>/dev/null || bad+=" $f"
     done
     # Các dịch vụ Python (systemd chạy thẳng): kiểm cú pháp như trên.
-    for f in smilelog-tv-media smilelog-tv-control smilelog-tv-tts notify_tts.py kiosk_admin.py kiosk_audio.py kiosk_settings.py; do
+    for f in smilelog-tv-media smilelog-tv-control smilelog-tv-tts notify_tts.py kiosk_admin.py kiosk_audio.py kiosk_bt.py kiosk_settings.py; do
       git -C "$SRC" cat-file -e "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null || continue
       git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null |
         python3 -c 'import sys; compile(sys.stdin.buffer.read(), sys.argv[1], "exec")' "$f" 2>/dev/null || bad+=" $f"

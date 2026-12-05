@@ -8,8 +8,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 
 import kiosk_audio
+import kiosk_bt
 import kiosk_settings
 import notify_tts
 
@@ -19,8 +21,8 @@ UPDATE_UNIT = "smilelog-tv-update-now"
 VIENEU_PYTHON = os.environ.get("SMILELOG_TV_VIENEU_PYTHON", "/opt/smilelog-tv-tts/venv/bin/python")
 INSTALLED_FROM = os.environ.get("SMILELOG_TV_INSTALLED_FROM", "/usr/local/share/smilelog-tv/installed-from")
 TEST_SENTENCE = "Đây là câu thử âm thanh của máy kiosk Smilelog."
-# Đổi một trong các khoá này thì chạy smilelog-tv-voices: cài thêm giọng, đổi model hoặc tắt VieNeu.
-VOICE_KEYS = ("NOTIFY_ENABLED", "NOTIFY_ENGINE", "NOTIFY_VIENEU_MODEL")
+# Đổi một trong các khoá này thì chạy smilelog-tv-voices: cài thêm giọng hoặc Bluetooth, đổi model, tắt bớt.
+VOICE_KEYS = ("NOTIFY_ENABLED", "NOTIFY_ENGINE", "NOTIFY_VIENEU_MODEL", "NOTIFY_BLUETOOTH")
 SOUND_KEYS = ("NOTIFY_AUDIO_DEVICE", "NOTIFY_HDMI_SOUND")
 
 
@@ -50,11 +52,46 @@ def unit_running(unit):
 
 class Admin:
     def __init__(self, actions, notifier, read_conf, conf_path, defaults, pin,
-                 audio=kiosk_audio, start=start_unit, running=unit_running):
+                 audio=kiosk_audio, start=start_unit, running=unit_running, bt=kiosk_bt.shared):
         self.actions, self.notifier = actions, notifier
         self.read_conf, self.conf_path, self.defaults = read_conf, conf_path, defaults
         self.pin = pin
         self.audio, self.start, self.running = audio, start, running
+        self.bt, self.bt_lock = bt, threading.Lock()  # một lúc một lệnh Bluetooth
+
+    def _bluetooth_state(self):
+        state = {"adapter": self.bt.adapter_present(), "installed": self.bt.installed(),
+                 "installing": self.running(VOICES_UNIT), "running": False, "devices": []}
+        if state["installed"] and self.bt.ready():
+            state.update(running=True, devices=self.bt.paired())
+        return state
+
+    def bluetooth(self, action, body):
+        """Lệnh loa Bluetooth từ trang Cài đặt: scan, pair, connect, forget."""
+        mac = str(body.get("mac", "")).upper() if isinstance(body, dict) else ""
+        if action != "scan" and not kiosk_bt.MAC_RE.match(mac):
+            return 400, {"error": "invalid", "fields": ["mac"]}
+        if not (self.bt.installed() and self.bt.ready()):
+            return 200, {"ok": False, "error": "off"}
+        if not self.bt_lock.acquire(blocking=False):
+            return 200, {"ok": False, "error": "busy"}
+        try:
+            if action == "scan":
+                return 200, {"ok": True, "found": self.bt.scan()}
+            if action == "pair":
+                error = self.bt.pair(mac)
+                log(f"Ghép đôi loa Bluetooth: {error and 'lỗi ' + error or 'xong'}")
+                return 200, {"ok": not error, "error": error, "id": kiosk_bt.device_id(mac)}
+            if action == "connect":
+                return 200, {"ok": self.bt.connect(mac)}
+            ok = self.bt.forget(mac)
+            device = self._values()["NOTIFY_AUDIO_DEVICE"]
+            if ok and device == kiosk_bt.device_id(mac):  # quên đúng loa đang dùng: trả cổng phát về HDMI
+                device = kiosk_audio.fallback_device(self.audio.list_outputs())
+                kiosk_settings.write_conf(self.conf_path, {"NOTIFY_AUDIO_DEVICE": device})
+            return 200, {"ok": ok, "device": device}
+        finally:
+            self.bt_lock.release()
 
     def _values(self):
         conf = self.read_conf()
@@ -83,6 +120,7 @@ class Admin:
             "host": socket.gethostname(),
             "values": self._values(),
             "outputs": self._outputs(),
+            "bluetooth": self._bluetooth_state(),
             "vieneu": vieneu,
             "piper_installed": bool(shutil.which("piper")),
             "mode": self.actions.mode(),
@@ -138,6 +176,8 @@ class Admin:
         values = self._values()
         outputs = self.audio.list_outputs()
         device = values["NOTIFY_AUDIO_DEVICE"]
+        if kiosk_bt.mac_of(device):  # loa Bluetooth không có công tắc; cổng dự phòng được kiểm trước khi đọc
+            return True
         want = values["NOTIFY_HDMI_SOUND"] != "no"
         current = self.audio.hdmi_switch(device, outputs)
         if current is None:
@@ -147,15 +187,22 @@ class Admin:
         return self.audio.set_hdmi_switch(device, want, outputs)
 
     def restore_sound(self, tries=10, wait=lambda: None):
-        """Lúc dịch vụ khởi động: bật lại công tắc nếu cấu hình muốn có tiếng; card có thể lên muộn."""
+        """Lúc dịch vụ khởi động: bật lại công tắc nếu cấu hình muốn có tiếng, hoặc nối sẵn loa Bluetooth.
+        Card âm thanh và Bluetooth đều có thể lên muộn."""
         for _ in range(tries):
             values = self._values()
+            device = values["NOTIFY_AUDIO_DEVICE"]
+            if kiosk_bt.mac_of(device):
+                if self.bt.route(device, retry_now=True) == device:
+                    return
+                wait()
+                continue
             if values["NOTIFY_HDMI_SOUND"] == "no" or not values["NOTIFY_AUDIO_DEVICE"]:
                 return
             if self.apply_sound():
                 return
             wait()
-        log("Không bật được tiếng cổng HDMI đã chọn")
+        log("Chưa chuẩn bị được cổng phát tiếng đã chọn")
 
     def test(self, body, voice_test):
         """Đọc câu thử với các giá trị đang chọn trên trang (chưa cần lưu)."""
@@ -183,6 +230,10 @@ class Admin:
         if not self.notifier.speak_lock.acquire(timeout=20):
             return 200, {"ok": False, "error": "busy"}
         try:
+            # Nghe thử thì không đọc thay ra HDMI: người đứng chờ cần biết loa đã chọn có phát được không.
+            device = opts["device"]
+            if kiosk_bt.mac_of(device) and self.bt.route(device, retry_now=True) != device:
+                return 200, {"ok": False, "error": "bt-offline"}
             outputs = self.audio.list_outputs()
             was = self.audio.hdmi_switch(opts["device"], outputs)
             unmuted = was is False and values["NOTIFY_HDMI_SOUND"] == "yes"

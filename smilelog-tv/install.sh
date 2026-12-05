@@ -68,7 +68,7 @@ install -D -m 644 "$HERE/screensaver.html" /usr/local/share/smilelog-tv/screensa
 install -m 755 "$HERE/smilelog-tv-control" /usr/local/bin/smilelog-tv-control
 install -m 755 "$HERE/smilelog-tv-desktop" /usr/local/bin/smilelog-tv-desktop
 # Các mô-đun nằm cùng thư mục với smilelog-tv-control (control import khi chạy).
-install -m 644 "$HERE/notify_tts.py" "$HERE/kiosk_admin.py" "$HERE/kiosk_audio.py" "$HERE/kiosk_settings.py" /usr/local/bin/
+install -m 644 "$HERE/notify_tts.py" "$HERE/kiosk_admin.py" "$HERE/kiosk_audio.py" "$HERE/kiosk_bt.py" "$HERE/kiosk_settings.py" /usr/local/bin/
 # Giọng đọc: smilelog-tv-voices cài (chạy nền ở cuối), smilelog-tv-tts giữ model VieNeu.
 install -m 755 "$HERE/smilelog-tv-voices" "$HERE/smilelog-tv-tts" /usr/local/bin/
 # Trang Cài đặt hiện bản đang chạy: cài từ thư mục khác /opt/smilelog-tv-src là cài tay.
@@ -536,8 +536,8 @@ fi
 /usr/local/bin/smilelog-tv apply
 
 # Cuối cùng mới cài giọng đọc, để apt của phần trên không tranh khoá. Chạy nền: VieNeu tải 1 đến 2 GB.
-if [ "${NOTIFY_ENABLED:-no}" = yes ] || [ -e "$UNITS/smilelog-tv-tts.service" ]; then
-  echo "==> Giọng đọc thông báo (cài ở nền)"
+if [ "${NOTIFY_ENABLED:-no}" = yes ] || [ "${NOTIFY_BLUETOOTH:-no}" = yes ] || [ -e "$UNITS/smilelog-tv-tts.service" ]; then
+  echo "==> Giọng đọc và loa Bluetooth (cài ở nền)"
   if systemd-run --collect --quiet --unit=smilelog-tv-voices /usr/local/bin/smilelog-tv-voices; then
     echo "    Xem tiến độ: journalctl -u smilelog-tv-voices -f"
   else

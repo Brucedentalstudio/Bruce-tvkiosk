@@ -62,6 +62,7 @@ VALIDATORS = {
     "NOTIFY_VIENEU_VOICE": _voice,
     "NOTIFY_AUDIO_DEVICE": _device,
     "NOTIFY_HDMI_SOUND": _choice("yes", "no"),
+    "NOTIFY_BLUETOOTH": _choice("yes", "no"),
     "BURNIN_SAVER_EVERY_MIN": _int(5, 1440, off=True),
     "BURNIN_SAVER_SEC": _int(5, 600, off=True),
     "DIM_START": _time,

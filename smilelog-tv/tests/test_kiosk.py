@@ -28,6 +28,7 @@ if not hasattr(socketserver, "UnixStreamServer"):
 sys.path.insert(0, ROOT)
 import kiosk_admin  # noqa: E402
 import kiosk_audio  # noqa: E402
+import kiosk_bt  # noqa: E402
 import kiosk_settings  # noqa: E402
 import notify_tts  # noqa: E402
 
@@ -52,6 +53,8 @@ card 0: PCH [HDA Intel PCH], device 7: HDMI 1 [HDMI 1]
 card 0: PCH [HDA Intel PCH], device 8: HDMI 2 [HDMI 2]
 """
 HDMI0 = "plughw:CARD=PCH,DEV=3"
+MAC = "AA:BB:CC:11:22:33"
+BT = kiosk_bt.device_id(MAC)
 
 
 def done(stdout=b"", code=0):
@@ -221,6 +224,44 @@ class FakeAudio:
         return True
 
 
+class FakeBt:
+    """Loa Bluetooth giả cho phần quản trị."""
+
+    def __init__(self):
+        self.up = self.online = True
+        self.calls = []
+
+    def adapter_present(self):
+        return True
+
+    def installed(self):
+        return True
+
+    def ready(self):
+        return self.up
+
+    def paired(self):
+        return [{"mac": MAC, "id": BT, "name": "Loa xưởng", "connected": self.online}]
+
+    def scan(self):
+        return [{"mac": MAC, "name": "Loa xưởng"}]
+
+    def pair(self, mac):
+        self.calls.append(("pair", mac))
+        return "" if self.online else "pair"
+
+    def connect(self, mac):
+        self.calls.append(("connect", mac))
+        return self.online
+
+    def forget(self, mac):
+        self.calls.append(("forget", mac))
+        return True
+
+    def route(self, device, broken=False, retry_now=False):
+        return device if self.online or not kiosk_bt.mac_of(device) else HDMI0
+
+
 class AdminBase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -228,11 +269,13 @@ class AdminBase(unittest.TestCase):
         with open(self.conf, "w", encoding="utf-8") as f:
             f.write(f'MODE="full"\nNOTIFY_ENABLED="no"\nNOTIFY_AUDIO_DEVICE="{HDMI0}"\n')
         self.actions, self.audio, self.units, self.spoken = FakeActions(), FakeAudio(), [], []
+        self.bt = FakeBt()
         self.notifier = ctl.Notifier(speak=lambda what, opts: self.spoken.append((what, opts)) or "piper")
         self.admin = kiosk_admin.Admin(
             self.actions, self.notifier, lambda: ctl.read_conf(self.conf), self.conf, ctl.SETTING_DEFAULTS,
             kiosk_settings.Pin(os.path.join(self.folder, "pin")), audio=self.audio,
-            start=lambda unit, command: self.units.append((unit, command)) or True, running=lambda unit: False)
+            start=lambda unit, command: self.units.append((unit, command)) or True, running=lambda unit: False,
+            bt=self.bt)
         patch = mock.patch.object(kiosk_admin.notify_tts, "vieneu_status",
                                   return_value={"state": "down", "voices": []})
         patch.start()
@@ -320,6 +363,94 @@ class AdminTest(AdminBase):
         self.assertEqual(self.units[0][1], [FakeActions.cli, "update"])
 
 
+class AdminBluetooth(AdminBase):
+    def choose_speaker(self):
+        kiosk_settings.write_conf(self.conf, {"NOTIFY_AUDIO_DEVICE": BT})
+
+    def saved_device(self):
+        return ctl.read_conf(self.conf)["NOTIFY_AUDIO_DEVICE"]
+
+    def test_config_lists_speakers_only_while_the_service_runs(self):
+        state = self.admin.config()["bluetooth"]
+        self.assertEqual((state["adapter"], state["running"], state["devices"][0]["id"]), (True, True, BT))
+        self.bt.up = False
+        state = self.admin.config()["bluetooth"]
+        self.assertEqual((state["running"], state["devices"]), (False, []))
+
+    def test_commands(self):
+        self.assertEqual(self.admin.bluetooth("scan", {})[1]["found"], [{"mac": MAC, "name": "Loa xưởng"}])
+        self.assertEqual(self.admin.bluetooth("pair", {"mac": MAC.lower()}),
+                         (200, {"ok": True, "error": "", "id": BT}))
+        self.assertEqual(self.admin.bluetooth("connect", {"mac": MAC}), (200, {"ok": True}))
+        for bad in ({}, {"mac": "x"}, {"mac": MAC + " && reboot"}, None):
+            self.assertEqual(self.admin.bluetooth("pair", bad)[0], 400, bad)
+        self.assertEqual(self.bt.calls, [("pair", MAC), ("connect", MAC)])
+        self.bt.up = False
+        self.assertEqual(self.admin.bluetooth("scan", {}), (200, {"ok": False, "error": "off"}))
+
+    def test_one_command_at_a_time(self):
+        with self.admin.bt_lock:
+            self.assertEqual(self.admin.bluetooth("scan", {}), (200, {"ok": False, "error": "busy"}))
+
+    def test_forgetting_the_speaker_in_use_returns_to_hdmi(self):
+        self.assertEqual(self.admin.bluetooth("forget", {"mac": MAC})[1], {"ok": True, "device": HDMI0})
+        self.choose_speaker()
+        self.assertEqual(self.admin.bluetooth("forget", {"mac": MAC})[1], {"ok": True, "device": HDMI0})
+        self.assertEqual(self.saved_device(), HDMI0)
+
+    def test_turning_bluetooth_on_runs_the_installer(self):
+        self.admin.save({"values": {"NOTIFY_BLUETOOTH": "yes"}})
+        self.assertEqual([u for u, _ in self.units], [kiosk_admin.VOICES_UNIT])
+
+    def test_sound_test_on_the_speaker(self):
+        self.choose_speaker()
+        self.assertTrue(self.admin.test({}, False)[1]["ok"])
+        self.assertEqual((self.spoken[0][1]["device"], self.audio.sets), (BT, []))
+        self.bt.online = False  # nghe thử không được lặng lẽ phát ra HDMI
+        self.assertEqual(self.admin.test({}, False), (200, {"ok": False, "error": "bt-offline"}))
+        self.assertEqual(len(self.spoken), 1)
+
+    def test_startup_connects_the_speaker_and_gives_up_quietly(self):
+        self.choose_speaker()
+        waits = []
+        self.admin.restore_sound(tries=3, wait=lambda: waits.append(1))
+        self.assertEqual(waits, [])
+        self.bt.online = False
+        with mock.patch.object(kiosk_admin, "log") as log:
+            self.admin.restore_sound(tries=3, wait=lambda: waits.append(1))
+        self.assertEqual((len(waits), log.call_count, self.audio.sets), (3, 1, []))
+        self.assertTrue(self.admin.apply_sound())
+
+
+class NotifierBluetooth(unittest.TestCase):
+    def read(self, route, speak_ok=lambda device: True, hdmi_sound=False):
+        used, switched = [], []
+        notifier = ctl.Notifier(
+            speak=lambda what, opts: used.append(opts["device"]) or ("piper" if speak_ok(opts["device"]) else ""),
+            keep_sound_on=lambda device: switched.append(device), route=route)
+        with mock.patch.object(ctl, "log"):
+            notifier._speak_all([{"id": "1"}], {"device": BT}, hdmi_sound)
+        return used, switched
+
+    def test_connected_speaker(self):
+        self.assertEqual(self.read(lambda device, broken: device)[0], [BT])
+
+    def test_lost_speaker_reads_on_hdmi_with_the_switch_on(self):
+        self.assertEqual(self.read(lambda device, broken: HDMI0), ([HDMI0], [HDMI0]))
+
+    def test_failed_playback_is_read_again_on_hdmi(self):
+        used, _ = self.read(lambda device, broken: HDMI0 if broken else device, lambda device: device != BT)
+        self.assertEqual(used, [BT, HDMI0])
+
+    def test_wired_output_failure_is_not_repeated(self):
+        used = []
+        notifier = ctl.Notifier(speak=lambda what, opts: used.append(opts["device"]) or "",
+                                keep_sound_on=lambda device: False, route=lambda device, broken: device)
+        with mock.patch.object(ctl, "log"):
+            notifier._speak_all([{"id": "1"}], {"device": HDMI0})
+        self.assertEqual(used, [HDMI0])
+
+
 class AdminEndpoint(AdminBase):
     def setUp(self):
         super().setUp()
@@ -348,11 +479,12 @@ class AdminEndpoint(AdminBase):
 
     def test_token_and_pin_guard_every_command(self):
         for path, body in (("/config", None), ("/config", {}), ("/reboot", {}), ("/update", {}),
-                           ("/test-sound", {}), ("/voices", {})):
+                           ("/test-sound", {}), ("/voices", {}), ("/bt-scan", {}), ("/bt-pair", {"mac": MAC}),
+                           ("/bt-connect", {"mac": MAC}), ("/bt-forget", {"mac": MAC})):
             self.assertEqual(self.call(path, body, token="sai")[0], 403, path)
         self.assertEqual(self.call("/config", {"pin": "2468"}), (200, mock.ANY))
         for path, body in (("/config", None), ("/config", {}), ("/reboot", {}), ("/update", {}),
-                           ("/test-voice", {}), ("/voices", {})):
+                           ("/test-voice", {}), ("/voices", {}), ("/bt-pair", {"mac": MAC})):
             self.assertEqual(self.call(path, body), (403, {"error": "pin", "state": "wrong"}), path)
         self.assertEqual(self.units, [])
         status, config = self.call("/config", pin="2468")

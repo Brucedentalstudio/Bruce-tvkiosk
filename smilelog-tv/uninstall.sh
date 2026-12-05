@@ -17,10 +17,15 @@ systemctl daemon-reload
 systemctl enable getty@tty1.service 2>/dev/null || true
 rm -f /usr/local/bin/smilelog-tv /usr/local/bin/smilelog-tv-control /usr/local/bin/smilelog-tv-desktop
 rm -f /usr/local/bin/smilelog-tv-media
-rm -f /usr/local/bin/notify_tts.py /usr/local/bin/kiosk_admin.py /usr/local/bin/kiosk_audio.py /usr/local/bin/kiosk_settings.py
+rm -f /usr/local/bin/notify_tts.py /usr/local/bin/kiosk_admin.py /usr/local/bin/kiosk_audio.py /usr/local/bin/kiosk_bt.py /usr/local/bin/kiosk_settings.py
 rm -f /usr/local/bin/__pycache__/notify_tts.*.pyc /usr/local/bin/__pycache__/kiosk_*.pyc
 # Giọng VieNeu: dịch vụ đã gỡ ở vòng lặp đầu; môi trường Python và model tải về (vài GB).
 rm -f /usr/local/bin/smilelog-tv-tts /usr/local/bin/smilelog-tv-voices
+# Gói bluez để lại; chỉ bỏ phần tuỳ chỉnh và tắt dịch vụ đã bật cho loa Bluetooth.
+if [ -e /etc/systemd/system/bluealsa.service.d/smilelog-tv.conf ]; then
+  systemctl disable --now bluealsa.service bluetooth.service 2>/dev/null || true
+  rm -f /etc/systemd/system/bluealsa.service.d/smilelog-tv.conf
+fi
 rm -rf /opt/smilelog-tv-tts /var/lib/smilelog-tv-tts
 userdel smilelog-tts 2>/dev/null || true
 rm -rf /var/cache/smilelog-tv/media

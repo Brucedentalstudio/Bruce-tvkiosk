@@ -185,6 +185,8 @@ NOTIFY_AUDIO_DEVICE=""
 # được kiểm tra lại ngay trước mỗi lần đọc.
 # no: tắt công tắc đó.
 NOTIFY_HDMI_SOUND="yes"
+# yes: cài và bật Bluetooth để phát ra loa không dây (ghép đôi trên trang Cài đặt). Mất loa thì đọc ra HDMI.
+NOTIFY_BLUETOOTH="no"
 # Độ to giọng đọc, 20 đến 100 (âm lượng loa TV vẫn chỉnh bằng remote).
 NOTIFY_VOLUME="100"
 # Đọc mức nào: all (tất cả), warn (Cảnh báo trở lên), alarm (chỉ Báo động khẩn cấp).

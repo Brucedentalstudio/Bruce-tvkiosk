@@ -42,6 +42,10 @@ output { width: 56px; text-align: right; font-weight: 700; }
   padding: 6px 16px; text-align: left; }
 .list button span:last-child { color: #5b5b6b; font-size: 16px; font-weight: 400; }
 .list button[aria-pressed="true"] { border-color: #2563eb; background: #eff6ff; }
+#bt-box, #bt-manage, .bt-list { display: flex; flex-direction: column; gap: 10px; }
+.bt-list:empty { display: none; }
+.bt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 6px 6px 16px;
+  border: 2px solid #d9d9e3; border-radius: 12px; }
 .segment { display: flex; flex-wrap: wrap; gap: 8px; }
 .segment button[aria-pressed="true"] { border-color: #2563eb; background: #2563eb; color: #fff; }
 

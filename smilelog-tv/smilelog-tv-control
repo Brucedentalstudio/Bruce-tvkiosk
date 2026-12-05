@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kiosk_admin
 import kiosk_audio
+import kiosk_bt
 import kiosk_settings
 import notify_tts
 
@@ -113,8 +114,9 @@ class Notifier:
 
     DEDUP_SEC = 600  # cùng id trong khoảng này coi như trùng
 
-    def __init__(self, speak=notify_tts.speak, keep_sound_on=kiosk_audio.ensure_hdmi_on):
-        self.speak, self.keep_sound_on = speak, keep_sound_on
+    def __init__(self, speak=notify_tts.speak, keep_sound_on=kiosk_audio.ensure_hdmi_on,
+                 route=kiosk_bt.shared.route):
+        self.speak, self.keep_sound_on, self.route = speak, keep_sound_on, route
         self.lock = threading.Lock()
         self.speak_lock = threading.Lock()  # một loa: mỗi lúc chỉ một đợt được đọc
         self.pending = []  # chờ content.js lấy hiện popup
@@ -155,22 +157,36 @@ class Notifier:
             return []
         with self.lock:
             self.pending.extend(accepted)
-        keep_on = s["notify_audio_device"] if s["notify_hdmi_sound"] else ""
-        threading.Thread(target=self._speak_all, args=(accepted, speak_options(s), keep_on), daemon=True).start()
+        threading.Thread(target=self._speak_all, args=(accepted, speak_options(s), s["notify_hdmi_sound"]),
+                         daemon=True).start()
         return [item["id"] for item in accepted]
 
-    def _speak_all(self, items, opts, keep_on=""):
+    def _speak_all(self, items, opts, hdmi_sound=False):
         # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
         with self.speak_lock:
             for item in items:
                 try:
-                    # Kiểm tra ngay trước khi đọc: công tắc HDMI có thể bị tắt bất cứ lúc nào.
-                    if keep_on and self.keep_sound_on(keep_on):
-                        log("Công tắc tiếng HDMI bị tắt, đã bật lại")
-                    if not self.speak(item, opts):
+                    if not self._speak_one(item, opts, hdmi_sound):
                         log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
                 except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
                     log(f"Không đọc được thông báo: {type(e).__name__}")
+
+    def _speak_one(self, item, opts, hdmi_sound):
+        chosen = opts.get("device", "")
+        engine = ""
+        # Lượt hai chỉ có khi loa Bluetooth đang kết nối mà phát hỏng: đọc lại ra cổng dự phòng.
+        for broken in (False, True):
+            device = self.route(chosen, broken)
+            if device != chosen:
+                log("Loa Bluetooth chưa phát được, đọc ra HDMI")
+            # Kiểm tra ngay trước khi đọc: công tắc HDMI có thể bị tắt bất cứ lúc nào. Đọc thay cho loa
+            # Bluetooth thì bật luôn, không thì thông báo mất.
+            if device and (hdmi_sound or device != chosen) and self.keep_sound_on(device):
+                log("Công tắc tiếng HDMI bị tắt, đã bật lại")
+            engine = self.speak(item, {**opts, "device": device})
+            if engine or not kiosk_bt.mac_of(device):
+                break
+        return engine
 
     def take_pending(self):
         with self.lock:
@@ -193,6 +209,7 @@ SETTING_DEFAULTS = {
     "NOTIFY_AUDIO_DEVICE": "",
     "NOTIFY_LEVEL": "all", "NOTIFY_VOLUME": "100", "NOTIFY_ENGINE": "auto",
     "NOTIFY_VIENEU_MODEL": "nano", "NOTIFY_VIENEU_VOICE": "", "NOTIFY_HDMI_SOUND": "yes",
+    "NOTIFY_BLUETOOTH": "no",
 }
 LEVELS = {"all": 1, "warn": 2, "alarm": 3}  # mức độ thấp nhất được đọc
 
@@ -294,6 +311,10 @@ ADMIN_POSTS = {
     "update": lambda admin, body: admin.update(),
     "reboot": lambda admin, body: admin.reboot(),
     "voices": lambda admin, body: admin.install_voices(),
+    "bt-scan": lambda admin, body: admin.bluetooth("scan", body),
+    "bt-pair": lambda admin, body: admin.bluetooth("pair", body),
+    "bt-connect": lambda admin, body: admin.bluetooth("connect", body),
+    "bt-forget": lambda admin, body: admin.bluetooth("forget", body),
 }
 
 
