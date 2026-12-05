@@ -162,18 +162,23 @@ echo "==> Phím tắt và nút đổi chế độ"
 [ -s /etc/smilelog-tv.token ] || (umask 077 && head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >/etc/smilelog-tv.token)
 EXT=/usr/local/share/smilelog-tv/extension
 install -d -m 750 -g "$KIOSK_USER" "$EXT"
-install -m 640 -g "$KIOSK_USER" "$HERE/extension/background.js" "$HERE/extension/content.js" "$HERE/extension/tabs.js" "$EXT/"
+install -m 640 -g "$KIOSK_USER" "$HERE/extension/content.js" "$HERE/extension/tabs.js" "$EXT/"
+# Chromium giữ service worker đã đăng ký trong hồ sơ, đổi số phiên bản trong manifest vẫn chạy mã cũ (đo trên
+# Chromium 156): chỉ khi TÊN FILE đổi nó mới nạp mã mới. Vì vậy background.js được cài với tên theo nội dung.
+background="background-$(sha256sum "$HERE/extension/background.js" | cut -c1-12).js"
+rm -f "$EXT"/background*.js
+install -m 640 -g "$KIOSK_USER" "$HERE/extension/background.js" "$EXT/$background"
 jq -n --arg t "$(cat /etc/smilelog-tv.token)" '{token: $t}' | install -m 640 -g "$KIOSK_USER" /dev/stdin "$EXT/token.json"
 # Nút chỉ hiện trên các trang Smilelog: tên miền của TV_URL, APP_URL và APP_HOSTS (cả tên miền con).
 hosts=$(printf '%s\n' "${TV_URL:-}" "${APP_URL:-}" | sed -nE 's#^https?://([^/:]+).*#\1#p'; tr ' ' '\n' <<<"${APP_HOSTS:-}")
 matches=$(printf '%s\n' "$hosts" | sort -u | jq -R 'select(length > 0) | ("https://" + .), ("https://*." + .) | . + "/*"' | jq -s .)
 # Chế độ Trình chiếu: trang Trình chiếu chạy ở http://127.0.0.1:MEDIA_PORT nên nút ⇄ cũng cần hiện ở đó.
 [ "${ENABLE_MEDIA:-no}" = yes ] && matches=$(jq --arg o "http://127.0.0.1:${MEDIA_PORT:-9334}/*" '. + [$o]' <<<"$matches")
-# Chromium giữ background.js cũ của tiện ích (service worker đã đăng ký trong hồ sơ) cho tới khi số phiên bản
-# trong manifest đổi: cài bản mới mà giữ "1.0" thì nút ⇄ vẫn chạy mã cũ, không chuyển được sang chế độ mới.
+# Chromium chỉ đăng ký lại service worker khi số phiên bản đổi (cùng với tên file ở trên mới nạp được mã mới).
 # Mỗi lần cài đặt một số phiên bản mới theo giờ cài (mỗi phần tối đa 65535, không có số 0 đứng đầu).
 ext_version="1.$(date +%y%j).$((10#$(date +%H%M))).$((10#$(date +%S)))"
-jq --argjson m "$matches" --arg v "$ext_version" '.content_scripts[0].matches = $m | .version = $v' \
+jq --argjson m "$matches" --arg v "$ext_version" --arg b "$background" \
+  '.content_scripts[0].matches = $m | .version = $v | .background.service_worker = $b' \
   "$HERE/extension/manifest.template.json" |
   install -m 640 -g "$KIOSK_USER" /dev/stdin "$EXT/manifest.json"
 
