@@ -146,16 +146,16 @@ class Notifier:
             return 0
         with self.lock:
             self.pending.extend(accepted)
-        voice = s["notify_voice"]
-        threading.Thread(target=self._speak_all, args=(accepted, voice), daemon=True).start()
+        threading.Thread(target=self._speak_all,
+                         args=(accepted, s["notify_voice"], s["notify_audio_device"]), daemon=True).start()
         return len(accepted)
 
-    def _speak_all(self, items, voice):
+    def _speak_all(self, items, voice, device):
         # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
         with self.speak_lock:
             for item in items:
                 try:
-                    if not self.speak(notify_tts.speech_text(item), voice):
+                    if not self.speak(notify_tts.speech_text(item), voice, device):
                         log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
                 except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
                     log(f"Không đọc được thông báo: {type(e).__name__}")
@@ -178,6 +178,7 @@ SETTING_DEFAULTS = {
     "KHO_ROTATE_SEC": "30", "KHO_ROTATE_STAGES": "MAU,CAD,CAM,CAMNGUOI,SU,COMPOSITE,QC",
     "NOTIFY_ENABLED": "no", "NOTIFY_POLL_SEC": "30", "NOTIFY_SHOW_SEC": "15",
     "NOTIFY_QUIET_START": "", "NOTIFY_QUIET_END": "", "NOTIFY_VOICE": notify_tts.DEFAULT_VOICE,
+    "NOTIFY_AUDIO_DEVICE": "",
 }
 
 
@@ -226,6 +227,8 @@ def settings(conf, mode):
     quiet_on = bool(HHMM.match(quiet_start) and HHMM.match(quiet_end)) and quiet_start != quiet_end
     voice = get("NOTIFY_VOICE")
     voice = voice if re.match(r"^[A-Za-z0-9_.-]{1,64}$", voice) else notify_tts.DEFAULT_VOICE
+    device = get("NOTIFY_AUDIO_DEVICE")
+    device = device if re.match(r"^[A-Za-z0-9_.:=,-]{1,64}$", device) else ""
     return {
         "mode": mode,
         "switch_button": get("SHOW_SWITCH_BUTTON") != "no",
@@ -245,6 +248,7 @@ def settings(conf, mode):
         "notify_quiet_start": quiet_start if quiet_on else "",
         "notify_quiet_end": quiet_end if quiet_on else "",
         "notify_voice": voice,
+        "notify_audio_device": device,
     }
 
 

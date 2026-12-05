@@ -176,3 +176,6 @@ NOTIFY_QUIET_END=""
 # Giọng đọc (thư mục /var/lib/smilelog-tv/piper/). Mặc định giọng vais1000; giọng khác phải tự chép
 # file .onnx và .onnx.json vào thư mục đó.
 NOTIFY_VOICE="vi_VN-vais1000-medium"
+# Cổng phát tiếng. Để trống là cổng mặc định của máy; trên mini PC cổng mặc định thường là giắc tai
+# nghe chứ không phải HDMI nối với TV. Xem danh sách: aplay -l, rồi đặt ví dụ "plughw:CARD=PCH,DEV=3".
+NOTIFY_AUDIO_DEVICE=""

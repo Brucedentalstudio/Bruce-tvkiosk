@@ -8,6 +8,7 @@ Chỉ dùng thư viện chuẩn của Python 3; Piper và aplay là chương tr�
 import re
 import shutil
 import subprocess
+import sys
 
 PIPER_MODEL_DIR = "/var/lib/smilelog-tv/piper"
 DEFAULT_VOICE = "vi_VN-vais1000-medium"
@@ -128,8 +129,8 @@ def speech_text(item):
     return template.replace("{Title}", title).replace("{Message}", message)
 
 
-def speak(text, voice=DEFAULT_VOICE, timeout=60):
-    """Nói text qua Piper -> aplay. Lỗi thì im lặng, không ném exception."""
+def speak(text, voice=DEFAULT_VOICE, device="", timeout=60):
+    """Nói text qua Piper -> aplay (device trống = cổng mặc định). Lỗi thì trả False, không ném exception."""
     piper = shutil.which("piper")
     if not piper:
         return False
@@ -143,9 +144,12 @@ def speak(text, voice=DEFAULT_VOICE, timeout=60):
         )
         if synth.returncode != 0 or not synth.stdout:
             return False
-        play = subprocess.run(["aplay", "-q", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
+        output = ["-D", device] if device else []
+        play = subprocess.run(["aplay", "-q", *output, "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
                               input=synth.stdout, timeout=timeout * 2,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if play.returncode != 0:  # lỗi của aplay (sai cổng, cổng đang bận) không chứa nội dung thông báo
+            print(play.stderr.decode(errors="replace").strip()[:300], file=sys.stderr, flush=True)
         return play.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

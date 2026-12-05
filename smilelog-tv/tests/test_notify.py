@@ -98,6 +98,7 @@ class NotifySettings(unittest.TestCase):
         self.assertEqual((s["notify_poll_sec"], s["notify_show_sec"]), (30, 15))
         self.assertEqual((s["notify_quiet_start"], s["notify_quiet_end"]), ("", ""))
         self.assertEqual(s["notify_voice"], notify_tts.DEFAULT_VOICE)
+        self.assertEqual(s["notify_audio_device"], "")
 
     def test_values_and_validation(self):
         s = ctl.settings({"NOTIFY_ENABLED": "yes", "NOTIFY_POLL_SEC": "45", "NOTIFY_SHOW_SEC": "20",
@@ -110,12 +111,15 @@ class NotifySettings(unittest.TestCase):
         self.assertEqual((bad["notify_poll_sec"], bad["notify_show_sec"]), (0, 0))
         self.assertEqual((bad["notify_quiet_start"], bad["notify_quiet_end"]), ("", ""))
         self.assertEqual(bad["notify_voice"], notify_tts.DEFAULT_VOICE)
+        hdmi = ctl.settings({"NOTIFY_AUDIO_DEVICE": "plughw:CARD=PCH,DEV=3"}, "full")
+        self.assertEqual(hdmi["notify_audio_device"], "plughw:CARD=PCH,DEV=3")
+        self.assertEqual(ctl.settings({"NOTIFY_AUDIO_DEVICE": "x; reboot"}, "full")["notify_audio_device"], "")
 
 
 class NotifierTest(unittest.TestCase):
     def setUp(self):
         self.spoken = []
-        self.notifier = ctl.Notifier(speak=lambda text, voice=None: self.spoken.append(text) or True)
+        self.notifier = ctl.Notifier(speak=lambda text, *_: self.spoken.append(text) or True)
         self.conf_on = write_conf('NOTIFY_ENABLED="yes"\n')
         self.conf_off = write_conf('NOTIFY_ENABLED="no"\n')
         self.conf_quiet = write_conf('NOTIFY_ENABLED="yes"\nNOTIFY_QUIET_START="00:00"\nNOTIFY_QUIET_END="23:59"\n')
@@ -144,7 +148,7 @@ class NotifierTest(unittest.TestCase):
         guard = threading.Lock()
         running, peak, done = [0], [0], []
 
-        def slow_speak(text, voice=None):
+        def slow_speak(text, *_):
             with guard:
                 running[0] += 1
                 peak[0] = max(peak[0], running[0])
@@ -165,10 +169,14 @@ class NotifierTest(unittest.TestCase):
 
     def test_speak_reports_failure(self):
         ok = types.SimpleNamespace(returncode=0, stdout=b"\x00\x00")
-        bad = types.SimpleNamespace(returncode=1, stdout=b"")
+        bad = types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"aplay: loi thu")
         with mock.patch.object(notify_tts.shutil, "which", return_value="piper"):
-            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, ok]):
+            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, ok]) as run:
                 self.assertTrue(notify_tts.speak("xin chào"))
+                self.assertNotIn("-D", run.call_args.args[0])  # trống = cổng mặc định
+            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, ok]) as run:
+                self.assertTrue(notify_tts.speak("xin chào", device="plughw:0,3"))
+                self.assertEqual(run.call_args.args[0][2:4], ["-D", "plughw:0,3"])
             with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, bad]):
                 self.assertFalse(notify_tts.speak("xin chào"))  # aplay lỗi (không có loa)
             with mock.patch.object(notify_tts.subprocess, "run",
@@ -189,7 +197,7 @@ class NotifyEndpoint(unittest.TestCase):
         self.conf = write_conf('NOTIFY_ENABLED="yes"\n')
         self.old_conf, ctl.CONF = ctl.CONF, self.conf
         self.spoken = []
-        notifier = ctl.Notifier(speak=lambda text, voice=None: self.spoken.append(text) or True)
+        notifier = ctl.Notifier(speak=lambda text, *_: self.spoken.append(text) or True)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0),
                                           ctl.make_handler(FakeActions(), "bi-mat", notifier=notifier))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
