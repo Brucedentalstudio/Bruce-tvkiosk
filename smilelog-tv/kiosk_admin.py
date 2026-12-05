@@ -169,6 +169,7 @@ class Admin:
         clean, bad = kiosk_settings.validate(wanted)
         if bad:
             return 400, {"error": "invalid", "fields": bad}
+        saved_on = values["NOTIFY_HDMI_SOUND"] != "no"
         values.update(clean)
         text = str(body.get("text") or "").strip()[:200] if voice_test else ""
         opts = {
@@ -185,7 +186,7 @@ class Admin:
             outputs = self.audio.list_outputs()
             was = self.audio.hdmi_switch(opts["device"], outputs)
             unmuted = was is False and values["NOTIFY_HDMI_SOUND"] == "yes"
-            if unmuted:  # người dùng vừa gạt công tắc mà chưa lưu: mở tạm để nghe thử
+            if unmuted:  # công tắc đang tắt mà người nghe thử muốn có tiếng
                 self.audio.set_hdmi_switch(opts["device"], True, outputs, store=False)
             try:
                 engine = self.notifier.speak(text or TEST_SENTENCE, opts)
@@ -193,7 +194,8 @@ class Admin:
                     chime = [self.audio.apply_volume(self.audio.chime(), opts["volume"])]
                     engine = "chime" if self.audio.play(chime, 22050, opts["device"]) else ""
             finally:
-                if unmuted:
+                # Cấu hình đã lưu muốn có tiếng thì để bật; chỉ trả lại khi người dùng mới gạt thử, chưa lưu.
+                if unmuted and not saved_on:
                     self.audio.set_hdmi_switch(opts["device"], False, outputs, store=False)
         finally:
             self.notifier.speak_lock.release()

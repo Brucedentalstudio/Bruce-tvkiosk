@@ -103,6 +103,7 @@ Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/
 
 - Đặt mã PIN (4 đến 8 số) để người đi ngang không đổi được. Quên mã: `sudo smilelog-tv pin reset`. Mã PIN chỉ khoá trang Cài đặt; nút đổi chế độ và phím tắt vẫn dùng như cũ.
 - `SHOW_SWITCH_BUTTON="no"` ẩn nút ⇄ thì cũng không vào được trang này.
+- Công tắc tiếng cổng HDMI hay bị dịch vụ âm thanh của hệ điều hành tắt (mỗi lần có phiên đăng nhập mới, ví dụ SSH). Đang để **Bật** thì máy tự bật lại ngay trước mỗi lần đọc.
 
 ### Đọc thông báo và giọng đọc
 

@@ -181,7 +181,8 @@ NOTIFY_VOICE="vi_VN-vais1000-medium"
 # Cổng phát tiếng. Để trống là cổng mặc định của máy; trên mini PC cổng mặc định thường là giắc tai
 # nghe chứ không phải HDMI nối với TV. Xem danh sách: aplay -l, rồi đặt ví dụ "plughw:CARD=PCH,DEV=3".
 NOTIFY_AUDIO_DEVICE=""
-# yes: giữ công tắc tiếng của cổng HDMI đang chọn ở trạng thái bật (card âm thanh hay để tắt, TV im).
+# yes: giữ công tắc tiếng của cổng HDMI đang chọn ở trạng thái bật (card âm thanh hay để tắt, TV im);
+# được kiểm tra lại ngay trước mỗi lần đọc.
 # no: tắt công tắc đó.
 NOTIFY_HDMI_SOUND="yes"
 # Độ to giọng đọc, 20 đến 100 (âm lượng loa TV vẫn chỉnh bằng remote).

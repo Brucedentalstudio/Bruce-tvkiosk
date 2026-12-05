@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kiosk_admin
+import kiosk_audio
 import kiosk_settings
 import notify_tts
 
@@ -112,8 +113,8 @@ class Notifier:
 
     DEDUP_SEC = 600  # cùng id trong khoảng này coi như trùng
 
-    def __init__(self, speak=notify_tts.speak):
-        self.speak = speak
+    def __init__(self, speak=notify_tts.speak, keep_sound_on=kiosk_audio.ensure_hdmi_on):
+        self.speak, self.keep_sound_on = speak, keep_sound_on
         self.lock = threading.Lock()
         self.speak_lock = threading.Lock()  # một loa: mỗi lúc chỉ một đợt được đọc
         self.pending = []  # chờ content.js lấy hiện popup
@@ -154,14 +155,18 @@ class Notifier:
             return []
         with self.lock:
             self.pending.extend(accepted)
-        threading.Thread(target=self._speak_all, args=(accepted, speak_options(s)), daemon=True).start()
+        keep_on = s["notify_audio_device"] if s["notify_hdmi_sound"] else ""
+        threading.Thread(target=self._speak_all, args=(accepted, speak_options(s), keep_on), daemon=True).start()
         return [item["id"] for item in accepted]
 
-    def _speak_all(self, items, opts):
+    def _speak_all(self, items, opts, keep_on=""):
         # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
         with self.speak_lock:
             for item in items:
                 try:
+                    # Kiểm tra ngay trước khi đọc: công tắc HDMI có thể bị tắt bất cứ lúc nào.
+                    if keep_on and self.keep_sound_on(keep_on):
+                        log("Công tắc tiếng HDMI bị tắt, đã bật lại")
                     if not self.speak(item, opts):
                         log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
                 except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
@@ -261,6 +266,7 @@ def settings(conf, mode):
         "notify_quiet_end": quiet_end if quiet_on else "",
         "notify_voice": voice,
         "notify_audio_device": device,
+        "notify_hdmi_sound": get("NOTIFY_HDMI_SOUND") != "no",
         "notify_level": level,
         "notify_volume": _number(get("NOTIFY_VOLUME"), 20, 100) or 100,
         "notify_engine": engine,

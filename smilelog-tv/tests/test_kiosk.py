@@ -88,6 +88,18 @@ class Audio(unittest.TestCase):
         self.assertFalse(kiosk_audio.set_hdmi_switch("", True, outputs, run))
         self.assertIsNone(kiosk_audio.hdmi_switch(HDMI0, outputs, lambda *a, **k: done(code=1)))
 
+    def test_ensure_hdmi_on_only_touches_a_switch_that_is_off(self):
+        for state, expected in ((b"off", True), (b"on", False)):
+            calls = []
+
+            def run(args, **_):
+                calls.append(args)
+                return done(APLAY.encode() if args[0] == "aplay" else b"  Mono: Playback [" + state + b"]\n")
+
+            self.assertIs(kiosk_audio.ensure_hdmi_on(HDMI0, run), expected)
+            self.assertEqual([c for c in calls if "sset" in c or c[0] == "alsactl"],
+                             [["amixer", "-q", "-c", "PCH", "sset", "IEC958,0", "unmute"]] if expected else [])
+
     def test_volume(self):
         pcm = array.array("h", [1000, -1000, 32767]).tobytes()
         self.assertEqual(kiosk_audio.apply_volume(pcm, 100), pcm)
@@ -266,7 +278,13 @@ class AdminTest(AdminBase):
             self.assertEqual(f.read(), before)
         self.assertEqual(self.admin.save([])[0], 400)
 
+    def test_sound_test_keeps_the_switch_on_when_saved_settings_want_sound(self):
+        self.assertTrue(self.admin.test({}, False)[1]["ok"])
+        self.assertEqual(self.audio.sets, [(HDMI0, True, False)])
+
     def test_sound_test_unmutes_only_while_playing(self):
+        with open(self.conf, "a", encoding="utf-8") as f:
+            f.write('NOTIFY_HDMI_SOUND="no"\n')
         status, reply = self.admin.test({"values": {"NOTIFY_HDMI_SOUND": "yes", "NOTIFY_VOLUME": "40"}}, False)
         self.assertEqual((status, reply["ok"], reply["engine"], reply["muted"]), (200, True, "piper", False))
         self.assertEqual(self.audio.sets, [(HDMI0, True, False), (HDMI0, False, False)])

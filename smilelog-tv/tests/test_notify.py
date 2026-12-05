@@ -176,7 +176,8 @@ class NotifierTest(unittest.TestCase):
 
     def test_speak_gets_item_and_options(self):
         seen = []
-        notifier = ctl.Notifier(speak=lambda what, opts: seen.append((what, opts)) or "piper")
+        notifier = ctl.Notifier(speak=lambda what, opts: seen.append((what, opts)) or "piper",
+                                keep_sound_on=lambda device: False)
         notifier.submit([{"id": 9}], {"NOTIFY_ENABLED": "yes", "NOTIFY_VOLUME": "60", "NOTIFY_ENGINE": "vieneu",
                                       "NOTIFY_VIENEU_VOICE": "Trúc Ly", "NOTIFY_AUDIO_DEVICE": "plughw:0,3"}, "full")
         deadline = time.time() + 2
@@ -184,6 +185,18 @@ class NotifierTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(seen[0], ({"id": 9}, {"engine": "vieneu", "piper_voice": notify_tts.DEFAULT_VOICE,
                                                 "vieneu_voice": "Trúc Ly", "device": "plughw:0,3", "volume": 60}))
+
+    def test_hdmi_switch_is_checked_before_each_reading(self):
+        for wanted, expected in (("yes", ["bật plughw:0,3", 1, "bật plughw:0,3", 2]), ("no", [1, 2])):
+            done = []
+            notifier = ctl.Notifier(speak=lambda what, opts: done.append(what["id"]) or "piper",
+                                    keep_sound_on=lambda device: done.append(f"bật {device}"))
+            notifier.submit([{"id": 1}, {"id": 2}], {"NOTIFY_ENABLED": "yes", "NOTIFY_HDMI_SOUND": wanted,
+                                                     "NOTIFY_AUDIO_DEVICE": "plughw:0,3"}, "full")
+            deadline = time.time() + 2
+            while len(done) < len(expected) and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(done, expected, wanted)
 
     def test_bad_payload(self):
         conf = ctl.read_conf(self.conf_on)

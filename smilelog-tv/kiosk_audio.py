@@ -85,6 +85,15 @@ def set_hdmi_switch(device, on, outputs, run=_run, store=True):
     return True
 
 
+def ensure_hdmi_on(device, run=_run):
+    """Bật lại công tắc của cổng HDMI nếu đang tắt, trả về True khi vừa phải bật. WirePlumber tắt công tắc
+    này mỗi lần khởi động (một lần đăng nhập SSH cũng đủ), nên bật lúc dịch vụ chạy thôi là chưa đủ."""
+    outputs = list_outputs(run)
+    if hdmi_switch(device, outputs, run) is not False:
+        return False
+    return set_hdmi_switch(device, True, outputs, run, store=False)
+
+
 def apply_volume(pcm, percent):
     """Giảm độ to của PCM S16LE. Theo bình phương: tai nghe 50% là nhỏ đi rõ, không chỉ chút ít."""
     if percent >= 100:
