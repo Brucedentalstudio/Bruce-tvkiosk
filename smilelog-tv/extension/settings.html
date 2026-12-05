@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài đặt Kiosk</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+
+<div id="lock" hidden>
+  <form class="card" id="lock-form" autocomplete="off">
+    <h2>Nhập mã PIN</h2>
+    <input id="lock-pin" type="password" inputmode="numeric" maxlength="8" aria-label="Mã PIN">
+    <div class="keypad" id="keypad"></div>
+    <div class="msg bad" id="lock-msg" role="alert"></div>
+    <div class="row">
+      <button type="submit" class="primary grow">Mở Cài đặt</button>
+      <button type="button" id="lock-close">Đóng</button>
+    </div>
+    <p class="hint">Quên mã: vào máy chạy <b>sudo smilelog-tv pin reset</b>.</p>
+  </form>
+</div>
+
+<main id="page">
+  <header>
+    <div class="title">
+      <h1>Cài đặt Kiosk</h1>
+      <div class="hint"><span id="host">…</span> · <span id="service">đang kết nối</span> · <span id="save-state" role="status">Chưa thay đổi</span></div>
+    </div>
+    <button type="button" id="discard">Bỏ thay đổi</button>
+    <button type="button" class="primary wide" id="save">Lưu</button>
+    <button type="button" id="close">Đóng</button>
+  </header>
+
+  <div class="columns" id="columns" hidden>
+    <div class="column">
+      <section>
+        <h2>Âm thanh</h2>
+        <div class="label">Cổng phát tiếng</div>
+        <div class="list" id="outputs"></div>
+        <div class="switch-row" id="hdmi-row">
+          <div class="grow">
+            <div class="label">Tiếng cổng HDMI</div>
+            <div class="hint">Công tắc của card âm thanh. Tắt thì TV im.</div>
+          </div>
+          <button type="button" role="switch" class="switch" id="hdmi" aria-label="Tiếng cổng HDMI"></button>
+        </div>
+        <div class="alert row" id="hdmi-off" role="alert" hidden>
+          <span class="grow">Cổng HDMI đang tắt tiếng: hệ thống vẫn đọc nhưng TV không phát ra loa.</span>
+          <button type="button" id="unmute-now" hidden>Bật tiếng ngay</button>
+        </div>
+        <label class="row">
+          <span class="label">Độ to giọng đọc</span>
+          <input type="range" id="volume" min="20" max="100" step="5">
+          <output id="volume-text"></output>
+        </label>
+        <div class="hint">Âm lượng loa của TV vẫn chỉnh bằng remote.</div>
+        <div class="row">
+          <button type="button" class="outline" id="test-sound">Phát câu thử</button>
+          <span class="msg" id="sound-msg" role="status"></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Đọc thông báo</h2>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="label">Đọc thông báo Smilelog</div>
+            <div class="hint">Đọc ra loa và hiện popup góc trên bên phải.</div>
+          </div>
+          <button type="button" role="switch" class="switch" id="notify" aria-label="Đọc thông báo Smilelog"></button>
+        </div>
+        <div class="alert small">TV chỉ đọc thông báo của tài khoản đang đăng nhập, và đánh dấu <b>đã đọc</b> trên tài khoản đó. Nên dùng tài khoản riêng cho TV.</div>
+        <div class="label">Đọc mức nào</div>
+        <div class="segment" id="level"></div>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="label">Giờ yên lặng</div>
+            <div class="hint">Không đọc, không popup. Thông báo vẫn để chưa đọc.</div>
+          </div>
+          <button type="button" role="switch" class="switch" id="quiet" aria-label="Giờ yên lặng"></button>
+        </div>
+        <div class="row" id="quiet-times">
+          <label class="row">Từ <input type="time" id="quiet-from"></label>
+          <label class="row">Đến <input type="time" id="quiet-to"></label>
+        </div>
+        <div class="row">
+          <label class="row">Kiểm tra mỗi <select id="poll"></select></label>
+          <label class="row">Popup hiện <select id="show"></select></label>
+        </div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section>
+        <h2>Giọng đọc</h2>
+        <div class="segment" id="engine"></div>
+        <div class="hint" id="engine-help"></div>
+        <div id="vieneu-box">
+          <div class="status" id="vieneu-status"></div>
+          <button type="button" class="outline" id="install-voices" hidden>Cài VieNeu</button>
+          <div class="label">Model VieNeu</div>
+          <div class="segment" id="model"></div>
+          <label class="row"><span class="label">Giọng</span> <select class="grow" id="voice"></select></label>
+          <div class="hint" id="voice-hint"></div>
+        </div>
+        <div id="piper-only" hidden>Giọng Piper: <b>vi_VN vais1000</b> (nhẹ, đọc tiếng Anh kém)</div>
+        <label class="stack">
+          <span class="label">Câu nghe thử</span>
+          <input type="text" id="sample" maxlength="200" value="Ca Zirconia đã qua QC, chờ giao.">
+        </label>
+        <div class="row">
+          <button type="button" class="outline" id="test-voice">Nghe thử giọng</button>
+          <span class="msg" id="voice-msg" role="status"></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Màn hình</h2>
+        <div class="segment" id="mode"></div>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="label">Màn chờ chống lưu ảnh</div>
+            <div class="hint" id="saver-hint"></div>
+          </div>
+          <button type="button" role="switch" class="switch" id="saver" aria-label="Màn chờ chống lưu ảnh"></button>
+        </div>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="label">Làm tối ban đêm</div>
+            <div class="hint" id="dim-hint"></div>
+          </div>
+          <button type="button" role="switch" class="switch" id="dim" aria-label="Làm tối ban đêm"></button>
+        </div>
+        <label class="row"><span class="label grow">Kho việc tự xoay bước</span> <select id="rotate"></select></label>
+      </section>
+
+      <section>
+        <h2>Máy</h2>
+        <div class="hint" id="version"></div>
+        <div class="row">
+          <button type="button" id="restart-browser">Mở lại trình duyệt</button>
+          <button type="button" id="update">Cập nhật ngay</button>
+          <button type="button" class="danger" id="reboot">Khởi động lại máy</button>
+        </div>
+        <div class="alert danger-box" id="reboot-confirm" role="alert" hidden>
+          <span class="grow">Màn hình tắt khoảng 1 phút. Khởi động lại?</span>
+          <button type="button" class="danger solid" id="reboot-yes">Khởi động lại</button>
+          <button type="button" id="reboot-no">Thôi</button>
+        </div>
+        <div class="msg" id="machine-msg" role="status"></div>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="label">Hỏi mã PIN khi mở Cài đặt</div>
+            <div class="hint">Tránh người đi ngang đổi nhầm.</div>
+          </div>
+          <button type="button" role="switch" class="switch" id="pin" aria-label="Hỏi mã PIN khi mở Cài đặt"></button>
+        </div>
+        <div class="row" id="pin-fields" hidden>
+          <label class="row">Mã mới (4 đến 8 số) <input type="password" inputmode="numeric" maxlength="8" id="pin-new" autocomplete="new-password"></label>
+          <label class="row">Nhập lại <input type="password" inputmode="numeric" maxlength="8" id="pin-again" autocomplete="new-password"></label>
+        </div>
+        <button type="button" class="link" id="pin-change" hidden>Đổi mã PIN</button>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script src="settings.js"></script>
+</body>
+</html>

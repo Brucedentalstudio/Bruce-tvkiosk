@@ -130,18 +130,18 @@ class NotifierTest(unittest.TestCase):
 
     def test_accepts_and_dedups(self):
         items = [{"id": 1}, {"id": 2}]
-        self.assertEqual(self.notifier.submit(items, ctl.read_conf(self.conf_on), "full"), 2)
+        self.assertEqual(self.notifier.submit(items, ctl.read_conf(self.conf_on), "full"), [1, 2])
         # tab khác gửi lại cùng id: trùng, không nhận
-        self.assertEqual(self.notifier.submit([{"id": 1}], ctl.read_conf(self.conf_on), "full"), 0)
+        self.assertEqual(self.notifier.submit([{"id": 1}], ctl.read_conf(self.conf_on), "full"), [])
         self.assertEqual(len(self.spoken), 2)
         self.assertEqual(self.notifier.take_pending(), items)
         self.assertEqual(self.notifier.take_pending(), [])  # lấy rồi thì hết
 
     def test_disabled_quiet_and_training(self):
         conf = ctl.read_conf(self.conf_on)
-        self.assertEqual(self.notifier.submit([{"id": 1}], ctl.read_conf(self.conf_off), "full"), 0)
-        self.assertEqual(self.notifier.submit([{"id": 1}], self.conf_quiet and ctl.read_conf(self.conf_quiet), "full"), 0)
-        self.assertEqual(self.notifier.submit([{"id": 1}], conf, "training"), 0)
+        self.assertEqual(self.notifier.submit([{"id": 1}], ctl.read_conf(self.conf_off), "full"), [])
+        self.assertEqual(self.notifier.submit([{"id": 1}], ctl.read_conf(self.conf_quiet), "full"), [])
+        self.assertEqual(self.notifier.submit([{"id": 1}], conf, "training"), [])
         self.assertEqual(self.spoken, [])
 
     def test_batches_do_not_overlap(self):
@@ -167,29 +167,86 @@ class NotifierTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual((len(done), peak[0]), (2, 1))
 
-    def test_speak_reports_failure(self):
-        ok = types.SimpleNamespace(returncode=0, stdout=b"\x00\x00")
-        bad = types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"aplay: loi thu")
-        with mock.patch.object(notify_tts.shutil, "which", return_value="piper"):
-            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, ok]) as run:
-                self.assertTrue(notify_tts.speak("xin chào"))
-                self.assertNotIn("-D", run.call_args.args[0])  # trống = cổng mặc định
-            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, ok]) as run:
-                self.assertTrue(notify_tts.speak("xin chào", device="plughw:0,3"))
-                self.assertEqual(run.call_args.args[0][2:4], ["-D", "plughw:0,3"])
-            with mock.patch.object(notify_tts.subprocess, "run", side_effect=[ok, bad]):
-                self.assertFalse(notify_tts.speak("xin chào"))  # aplay lỗi (không có loa)
-            with mock.patch.object(notify_tts.subprocess, "run",
-                                   side_effect=notify_tts.subprocess.TimeoutExpired("piper", 1)):
-                self.assertFalse(notify_tts.speak("xin chào"))
-        with mock.patch.object(notify_tts.shutil, "which", return_value=None):
-            self.assertFalse(notify_tts.speak("xin chào"))  # chưa cài Piper
+    def test_level_filter_leaves_lower_ones_unaccepted(self):
+        items = [{"id": 1, "severity": 1}, {"id": 2, "severity": 2}, {"id": 3, "severity": 3}, {"id": 4}]
+        for level, ids in (("all", [1, 2, 3, 4]), ("warn", [2, 3]), ("alarm", [3])):
+            notifier = ctl.Notifier(speak=lambda *_: True)
+            self.assertEqual(notifier.submit(items, {"NOTIFY_ENABLED": "yes", "NOTIFY_LEVEL": level}, "full"), ids)
+            self.assertEqual([i["id"] for i in notifier.take_pending()], ids)
+
+    def test_speak_gets_item_and_options(self):
+        seen = []
+        notifier = ctl.Notifier(speak=lambda what, opts: seen.append((what, opts)) or "piper")
+        notifier.submit([{"id": 9}], {"NOTIFY_ENABLED": "yes", "NOTIFY_VOLUME": "60", "NOTIFY_ENGINE": "vieneu",
+                                      "NOTIFY_VIENEU_VOICE": "Trúc Ly", "NOTIFY_AUDIO_DEVICE": "plughw:0,3"}, "full")
+        deadline = time.time() + 2
+        while not seen and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(seen[0], ({"id": 9}, {"engine": "vieneu", "piper_voice": notify_tts.DEFAULT_VOICE,
+                                                "vieneu_voice": "Trúc Ly", "device": "plughw:0,3", "volume": 60}))
 
     def test_bad_payload(self):
         conf = ctl.read_conf(self.conf_on)
-        self.assertEqual(self.notifier.submit(None, conf, "full"), 0)
-        self.assertEqual(self.notifier.submit("x", conf, "full"), 0)
-        self.assertEqual(self.notifier.submit([{}, {"id": None}, {"id": 5}], conf, "full"), 1)
+        self.assertEqual(self.notifier.submit(None, conf, "full"), [])
+        self.assertEqual(self.notifier.submit("x", conf, "full"), [])
+        self.assertEqual(self.notifier.submit([{}, {"id": None}, {"id": 5}], conf, "full"), [5])
+
+
+class Speech(unittest.TestCase):
+    def test_vieneu_gets_real_words_and_title_case_names(self):
+        item = {"titleKey": "notifications.messages.jobReady.title",
+                "messageKey": "notifications.messages.jobReady.message",
+                "params": {"jobType": "Mill", "material": "PMMA", "patientName": "NGUYỄN VĂN AN"}}
+        self.assertIn("CNC 5 trục - P M M A (Nguyễn Văn An) đã sẵn sàng", notify_tts.speech_text(item, "vieneu"))
+        self.assertEqual(notify_tts.normalize("Phôi ZR-98 của PHẠM B đã QC, mã AB12"),
+                         "Phôi ZR-98 của Phạm B đã QC, mã AB12")
+
+    def test_split_sentences_keeps_short_lead_with_next(self):
+        self.assertEqual(notify_tts.split_sentences(
+            "Cảnh báo: lỗi. Máy phay số 2 dừng giữa chừng khi đang phay. Vui lòng kiểm tra."),
+            ["Cảnh báo: lỗi. Máy phay số 2 dừng giữa chừng khi đang phay.", "Vui lòng kiểm tra."])
+        self.assertEqual(notify_tts.split_sentences("   "), [])
+
+    def run_speak(self, opts, state="ready", synth_ok=True, piper_ok=True, play_ok=True):
+        played, texts = [], []
+
+        def synth_vieneu(text, voice=""):
+            texts.append(("vieneu", text))
+            return (b"\x00\x10", 24000) if synth_ok else None
+
+        def synth_piper(text, voice=""):
+            texts.append(("piper", text))
+            return (b"\x00\x20", 22050) if piper_ok else None
+
+        def play(chunks, rate, device="", timeout=180):
+            played.append((b"".join(chunks), rate, device))
+            return play_ok
+
+        with mock.patch.object(notify_tts, "vieneu_status", return_value={"state": state}), \
+                mock.patch.object(notify_tts, "synth_vieneu", synth_vieneu), \
+                mock.patch.object(notify_tts, "synth_piper", synth_piper), \
+                mock.patch.object(notify_tts.kiosk_audio, "play", play):
+            result = notify_tts.speak("Câu thứ nhất đủ dài để đứng riêng. Câu thứ hai cũng đủ dài.", opts)
+        return result, played, texts
+
+    def test_vieneu_reads_sentence_by_sentence(self):
+        result, played, texts = self.run_speak({"engine": "auto", "device": "plughw:0,3"})
+        self.assertEqual((result, played), ("vieneu", [(b"\x00\x10" * 2, 24000, "plughw:0,3")]))
+        self.assertEqual([t for _, t in texts],
+                         ["Câu thứ nhất đủ dài để đứng riêng.", "Câu thứ hai cũng đủ dài."])
+
+    def test_auto_falls_back_to_piper(self):
+        for kwargs in ({"state": "loading"}, {"state": "down"}, {"synth_ok": False}):
+            result, played, _ = self.run_speak({"engine": "auto"}, **kwargs)
+            self.assertEqual((result, played[0][1]), ("piper", 22050), kwargs)
+
+    def test_vieneu_only_and_piper_only(self):
+        self.assertEqual(self.run_speak({"engine": "vieneu", "wait": 0}, state="loading")[:2], ("", []))
+        self.assertEqual([e for e, _ in self.run_speak({"engine": "piper"})[2]], ["piper"])
+
+    def test_failures_return_empty(self):
+        self.assertEqual(self.run_speak({"engine": "piper"}, piper_ok=False)[0], "")  # chưa cài Piper
+        self.assertEqual(self.run_speak({"engine": "auto"}, play_ok=False)[0], "")  # aplay lỗi (không có loa)
 
 
 class NotifyEndpoint(unittest.TestCase):
@@ -197,7 +254,7 @@ class NotifyEndpoint(unittest.TestCase):
         self.conf = write_conf('NOTIFY_ENABLED="yes"\n')
         self.old_conf, ctl.CONF = ctl.CONF, self.conf
         self.spoken = []
-        notifier = ctl.Notifier(speak=lambda text, *_: self.spoken.append(text) or True)
+        notifier = ctl.Notifier(speak=lambda what, *_: self.spoken.append(notify_tts.speech_text(what)) or True)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0),
                                           ctl.make_handler(FakeActions(), "bi-mat", notifier=notifier))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -228,7 +285,7 @@ class NotifyEndpoint(unittest.TestCase):
 
     def test_notify_then_pending(self):
         items = [{"id": 7, "title": "Ca mới", "message": "m", "severity": 2}]
-        self.assertEqual(self.post("/notify", {"items": items})["accepted"], 1)
+        self.assertEqual(self.post("/notify", {"items": items}), {"accepted": 1, "ids": [7]})
         deadline = time.time() + 2
         while not self.spoken and time.time() < deadline:
             time.sleep(0.05)

@@ -16,6 +16,7 @@
 #   smilelog-tv rustdesk [install]  RustDesk: xem ID và mật khẩu để điều khiển từ xa; "install" cài/nâng cấp
 #   smilelog-tv restart      mở lại trình duyệt
 #   smilelog-tv drive-sync   đồng bộ thư mục Google Drive cho Trình chiếu (timer gọi; sudo chạy tay thì kích hoạt dịch vụ)
+#   smilelog-tv pin reset    xoá mã PIN của trang Cài đặt trên TV (khi quên mã)
 set -euo pipefail
 
 CONF=${SMILELOG_TV_CONF:-/etc/smilelog-tv.conf}
@@ -275,6 +276,8 @@ cmd_watchdog() {
     return 0
   fi
   rm -f "$STATE/fail-devtools"
+  # Trang Cài đặt (của tiện ích) đang mở thì không tính là trang lạ: trang Smilelog vẫn nằm ở tab sau.
+  json=$(jq '[.[] | select((.url // "") | test("^chrome-extension://[a-p]+/settings[.]html") | not)]' <<<"$json")
   # Chế độ Trình chiếu: người dùng tự điều khiển như Đào tạo, không màn chờ, không đăng nhập, không ép về trang nào.
   # Chỉ giữ trình duyệt sống (ở trên) và máy chủ Trình chiếu trả lời; không trả lời thì khởi động lại một lần.
   if [ "$MODE" = media ]; then
@@ -478,12 +481,17 @@ cmd_update() {
       return 0
     fi
     # Bản mới lỗi cú pháp thì không cài: giữ bản đang chạy, nhớ commit đó để lượt kiểm tra nhanh bỏ qua.
-    for f in smilelog-tv install.sh uninstall.sh; do
+    for f in smilelog-tv install.sh uninstall.sh smilelog-tv-voices; do
+      # Bản cũ hơn (quay lui) có thể chưa có file này: bỏ qua, không coi là lỗi.
+      git -C "$SRC" cat-file -e "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null || continue
       git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null | bash -n 2>/dev/null || bad+=" $f"
     done
-    # Máy chủ Trình chiếu (Python, systemd chạy thẳng): kiểm cú pháp như trên.
-    git -C "$SRC" show "FETCH_HEAD:smilelog-tv/smilelog-tv-media" 2>/dev/null |
-      python3 -c 'import sys; compile(sys.stdin.buffer.read(), "smilelog-tv-media", "exec")' 2>/dev/null || bad+=" smilelog-tv-media"
+    # Các dịch vụ Python (systemd chạy thẳng): kiểm cú pháp như trên.
+    for f in smilelog-tv-media smilelog-tv-control smilelog-tv-tts notify_tts.py kiosk_admin.py kiosk_audio.py kiosk_settings.py; do
+      git -C "$SRC" cat-file -e "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null || continue
+      git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null |
+        python3 -c 'import sys; compile(sys.stdin.buffer.read(), sys.argv[1], "exec")' "$f" 2>/dev/null || bad+=" $f"
+    done
     if [ -n "$bad" ]; then
       echo "$new" >"$SRC/.git/smilelog-tv-bad"
       log "Không cài bản ${new:0:7}: lỗi cú pháp ở$bad, giữ bản đang chạy"
@@ -827,6 +835,9 @@ case "${1:-}" in
   remote)   shift; cmd_remote "$@" ;;
   rustdesk) shift; cmd_rustdesk "$@" ;;
   restart)  restart_browser "theo lệnh" ;;
+  pin)
+    [ "${2:-}" = reset ] || { echo "Dùng: sudo smilelog-tv pin reset" >&2; exit 2; }
+    rm -f /etc/smilelog-tv.pin && echo "Đã xoá mã PIN trang Cài đặt" ;;
   drive-sync) cmd_drive_sync ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

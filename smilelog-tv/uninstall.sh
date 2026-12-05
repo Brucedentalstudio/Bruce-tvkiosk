@@ -17,7 +17,12 @@ systemctl daemon-reload
 systemctl enable getty@tty1.service 2>/dev/null || true
 rm -f /usr/local/bin/smilelog-tv /usr/local/bin/smilelog-tv-control /usr/local/bin/smilelog-tv-desktop
 rm -f /usr/local/bin/smilelog-tv-media
-rm -f /usr/local/bin/notify_tts.py /usr/local/bin/__pycache__/notify_tts.*.pyc
+rm -f /usr/local/bin/notify_tts.py /usr/local/bin/kiosk_admin.py /usr/local/bin/kiosk_audio.py /usr/local/bin/kiosk_settings.py
+rm -f /usr/local/bin/__pycache__/notify_tts.*.pyc /usr/local/bin/__pycache__/kiosk_*.pyc
+# Giọng VieNeu: dịch vụ đã gỡ ở vòng lặp đầu; môi trường Python và model tải về (vài GB).
+rm -f /usr/local/bin/smilelog-tv-tts /usr/local/bin/smilelog-tv-voices
+rm -rf /opt/smilelog-tv-tts /var/lib/smilelog-tv-tts
+userdel smilelog-tts 2>/dev/null || true
 rm -rf /var/cache/smilelog-tv/media
 rm -f /etc/udev/rules.d/99-smilelog-tv-usb.rules /usr/local/share/applications/smilelog-tv-*.desktop
 rm -f /etc/chromium/policies/managed/smilelog-tv.json /etc/chromium-browser/policies/managed/smilelog-tv.json
@@ -48,7 +53,7 @@ if [ "${1:-}" = --purge ]; then
     *) echo "Bỏ qua xoá MEDIA_DIR ('$MEDIA_DIR'): đường dẫn không an toàn" >&2 ;;
   esac
   userdel --remove smilelog-tv 2>/dev/null || true
-  rm -f /etc/smilelog-tv.conf /etc/smilelog-tv.token /etc/smilelog-tv.tailscale-key /etc/smilelog-tv.rustdesk-password /etc/smilelog-tv.drive-sa.json
+  rm -f /etc/smilelog-tv.pin /etc/smilelog-tv.conf /etc/smilelog-tv.token /etc/smilelog-tv.tailscale-key /etc/smilelog-tv.rustdesk-password /etc/smilelog-tv.drive-sa.json
   echo "Tailscale, RustDesk vẫn giữ để còn vào máy từ xa; gỡ hẳn: sudo apt-get purge tailscale rustdesk"
   userdel --remove daotao 2>/dev/null || true
   echo "Đã gỡ hẳn, kể cả cấu hình và phiên đăng nhập."

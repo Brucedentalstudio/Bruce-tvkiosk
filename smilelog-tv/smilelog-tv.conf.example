@@ -157,7 +157,9 @@ AUTO_UPDATE_CHECK_MIN="10"
 ALERT_WEBHOOK=""
 
 # --- Đọc thông báo Smilelog (loa + popup trên màn hình) ---
-# "yes" rồi chạy lại sudo ./install.sh (lần đầu cài Piper TTS và tải giọng tiếng Việt ~60 MB).
+# Các mục dưới đây chỉnh được ngay trên TV: nút ⇄ > Cài đặt. Sửa tay trong file cũng được.
+# "yes" rồi chạy lại sudo ./install.sh (lần đầu cài Piper TTS ~60 MB và VieNeu, tải khoảng 1 đến 2 GB,
+# cài ở nền; xem tiến độ: journalctl -u smilelog-tv-voices -f).
 # Thông báo mới từ Smilelog sẽ được đọc to qua loa và hiện popup góc trên bên phải màn hình.
 # Dùng đúng phiên đăng nhập của trình duyệt kiosk, không cần tài khoản riêng; chỉ đọc thông báo
 # MỚI kể từ lúc bật tính năng (thông báo có sẵn khi bật coi như đã biết). Chế độ Đào tạo không đọc.
@@ -179,3 +181,18 @@ NOTIFY_VOICE="vi_VN-vais1000-medium"
 # Cổng phát tiếng. Để trống là cổng mặc định của máy; trên mini PC cổng mặc định thường là giắc tai
 # nghe chứ không phải HDMI nối với TV. Xem danh sách: aplay -l, rồi đặt ví dụ "plughw:CARD=PCH,DEV=3".
 NOTIFY_AUDIO_DEVICE=""
+# yes: giữ công tắc tiếng của cổng HDMI đang chọn ở trạng thái bật (card âm thanh hay để tắt, TV im).
+# no: tắt công tắc đó.
+NOTIFY_HDMI_SOUND="yes"
+# Độ to giọng đọc, 20 đến 100 (âm lượng loa TV vẫn chỉnh bằng remote).
+NOTIFY_VOLUME="100"
+# Đọc mức nào: all (tất cả), warn (Cảnh báo trở lên), alarm (chỉ Báo động khẩn cấp).
+# Thông báo dưới mức không đọc và vẫn để chưa đọc.
+NOTIFY_LEVEL="all"
+# Giọng đọc: auto (VieNeu khi sẵn sàng, đang nạp hoặc lỗi thì Piper), vieneu, piper (không nạp VieNeu).
+NOTIFY_ENGINE="auto"
+# Model VieNeu: nano (24 kHz, nhanh, ~0,6 GB RAM) hoặc turbo (48 kHz, hay hơn, ~2,1 GB RAM, chậm hơn).
+# VieNeu cần máy từ 4 GB RAM; trên Raspberry Pi chỉ cài khi đặt NOTIFY_ENGINE="vieneu".
+NOTIFY_VIENEU_MODEL="nano"
+# Tên giọng VieNeu (danh sách trong trang Cài đặt). Để trống là giọng mặc định của model.
+NOTIFY_VIENEU_VOICE=""

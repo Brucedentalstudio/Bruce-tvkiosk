@@ -67,8 +67,13 @@ install -m 755 "$HERE/smilelog-tv" /usr/local/bin/smilelog-tv
 install -D -m 644 "$HERE/screensaver.html" /usr/local/share/smilelog-tv/screensaver.html
 install -m 755 "$HERE/smilelog-tv-control" /usr/local/bin/smilelog-tv-control
 install -m 755 "$HERE/smilelog-tv-desktop" /usr/local/bin/smilelog-tv-desktop
-# notify_tts.py nằm cùng thư mục với smilelog-tv-control (control import khi chạy).
-install -m 644 "$HERE/notify_tts.py" /usr/local/bin/notify_tts.py
+# Các mô-đun nằm cùng thư mục với smilelog-tv-control (control import khi chạy).
+install -m 644 "$HERE/notify_tts.py" "$HERE/kiosk_admin.py" "$HERE/kiosk_audio.py" "$HERE/kiosk_settings.py" /usr/local/bin/
+# Giọng đọc: smilelog-tv-voices cài (chạy nền ở cuối), smilelog-tv-tts giữ model VieNeu.
+install -m 755 "$HERE/smilelog-tv-voices" "$HERE/smilelog-tv-tts" /usr/local/bin/
+# Trang Cài đặt hiện bản đang chạy: cài từ thư mục khác /opt/smilelog-tv-src là cài tay.
+if [ "$HERE" = "${SMILELOG_TV_SRC:-/opt/smilelog-tv-src}/smilelog-tv" ]; then from=git; else from="Cài tay lúc $(date '+%d/%m/%Y %H:%M')"; fi
+echo "$from" >/usr/local/share/smilelog-tv/installed-from
 
 if [ -n "${TIMEZONE:-}" ]; then
   timedatectl set-timezone "$TIMEZONE"
@@ -81,38 +86,6 @@ id "$KIOSK_USER" >/dev/null 2>&1 ||
 for g in video render input; do
   getent group "$g" >/dev/null && usermod -aG "$g" "$KIOSK_USER"
 done
-
-# Phải đứng sau bước tạo tài khoản kiosk: thư mục giọng nằm trong thư mục nhà của tài khoản đó, tạo
-# trước thì useradd giữ nguyên chủ root và kiosk không ghi được hồ sơ trình duyệt.
-if [ "${NOTIFY_ENABLED:-no}" = yes ]; then
-  echo "==> Đọc thông báo Smilelog: Piper TTS"
-  # aplay (gói alsa-utils) phát tiếng; bản Debian tối giản có thể chưa có.
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q alsa-utils ||
-    echo "    Không cài được alsa-utils: sẽ không đọc được thông báo"
-  # Piper không có gói apt trên Raspberry Pi OS: cài bằng pip (gói piper-tts).
-  if ! command -v piper >/dev/null 2>&1; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-pip >/dev/null 2>&1 || true
-    python3 -m pip install --break-system-packages -q piper-tts 2>/dev/null ||
-      python3 -m pip install -q piper-tts 2>/dev/null ||
-      echo "    Không cài được piper-tts: sẽ không đọc được thông báo (phần còn lại vẫn chạy)"
-  fi
-  # Giọng tiếng Việt vais1000 (medium), cùng model với SmilelogNotificationBot trên Windows.
-  VOICE_DIR=/var/lib/smilelog-tv/piper
-  install -d -m 755 "$VOICE_DIR"
-  VOICE="${NOTIFY_VOICE:-vi_VN-vais1000-medium}"
-  base=https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium
-  for suffix in .onnx .onnx.json; do
-    f="$VOICE_DIR/$VOICE$suffix"
-    [ -s "$f" ] && continue
-    # Tải ra file tạm rồi đổi tên: đứt mạng giữa chừng không để lại file hỏng mà lần sau tưởng đã có.
-    if curl -fsSL -o "$f.part" "$base/$VOICE$suffix"; then
-      mv "$f.part" "$f"
-    else
-      rm -f "$f.part"
-      echo "    Không tải được $VOICE$suffix: kiểm tra mạng rồi chạy lại install.sh"
-    fi
-  done
-fi
 
 echo "==> Cách vẽ màn hình kiosk: X11 hay Wayland"
 CUR_DISPLAY=${DISPLAY_SERVER:-x11}
@@ -162,7 +135,9 @@ echo "==> Phím tắt và nút đổi chế độ"
 [ -s /etc/smilelog-tv.token ] || (umask 077 && head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >/etc/smilelog-tv.token)
 EXT=/usr/local/share/smilelog-tv/extension
 install -d -m 750 -g "$KIOSK_USER" "$EXT"
-install -m 640 -g "$KIOSK_USER" "$HERE/extension/content.js" "$HERE/extension/tabs.js" "$EXT/"
+for f in content.js tabs.js settings.html settings.css settings.js; do
+  install -m 640 -g "$KIOSK_USER" "$HERE/extension/$f" "$EXT/"
+done
 # Chromium giữ service worker đã đăng ký trong hồ sơ, đổi số phiên bản trong manifest vẫn chạy mã cũ (đo trên
 # Chromium 156): chỉ khi TÊN FILE đổi nó mới nạp mã mới. Vì vậy background.js được cài với tên theo nội dung.
 background="background-$(sha256sum "$HERE/extension/background.js" | cut -c1-12).js"
@@ -421,6 +396,7 @@ EOF
 cat >"$UNITS/smilelog-tv-control.service" <<EOF
 [Unit]
 Description=Smilelog Màn TV: phím tắt và nút đổi chế độ
+After=sound.target alsa-restore.service
 
 [Service]
 ExecStart=/usr/local/bin/smilelog-tv-control
@@ -558,6 +534,16 @@ fi
 # Bật kiosk hoặc giao diện Đào tạo theo MODE; tắt màn đăng nhập Ubuntu khi chạy kiosk để hai bên
 # không giành màn hình.
 /usr/local/bin/smilelog-tv apply
+
+# Cuối cùng mới cài giọng đọc, để apt của phần trên không tranh khoá. Chạy nền: VieNeu tải 1 đến 2 GB.
+if [ "${NOTIFY_ENABLED:-no}" = yes ] || [ -e "$UNITS/smilelog-tv-tts.service" ]; then
+  echo "==> Giọng đọc thông báo (cài ở nền)"
+  if systemd-run --collect --quiet --unit=smilelog-tv-voices /usr/local/bin/smilelog-tv-voices; then
+    echo "    Xem tiến độ: journalctl -u smilelog-tv-voices -f"
+  else
+    echo "    Không mở được (đang có lượt cài chạy?): chạy tay sudo smilelog-tv-voices"
+  fi
+fi
 
 cat <<EOF
 

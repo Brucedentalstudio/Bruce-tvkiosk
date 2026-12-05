@@ -30,6 +30,7 @@
       <div class="panel" role="dialog" aria-label="Đổi chế độ màn hình">
         <div class="now">Đang chạy: <b class="cur">…</b></div>
         <div class="targets"></div>
+        <button class="act settings">Cài đặt</button>
         <button class="act restart">Mở lại trình duyệt</button>
         <button class="act close">Đóng</button>
         <div class="msg" hidden></div>
@@ -71,6 +72,10 @@
     }
   };
   $('.pill').addEventListener('click', openPanel);
+  $('.settings').addEventListener('click', () => {
+    send('openSettings');
+    close();
+  });
   $('.restart').addEventListener('click', async () => {
     const r = await send('restart');
     say(r.ok ? 'Đang mở lại trình duyệt…' : 'Không mở lại được.');
@@ -463,10 +468,11 @@
       id: n.id, title: n.title || '', message: n.message || '', severity: n.severity,
       titleKey: n.titleKey || null, messageKey: n.messageKey || null, params: n.params || null,
     }));
+    // Chỉ đánh dấu đã đọc những cái dịch vụ nhận: tắt, giờ yên lặng, dưới mức đã chọn, tab khác đã gửi
+    // thì để nguyên chưa đọc.
     const r = await send('notify', { items });
-    if (!r.accepted) return; // dịch vụ tắt, giờ yên lặng hoặc tab khác đã gửi: để nguyên chưa đọc
-    for (const it of items) {
-      fetch(`/api/me/notifications/${it.id}/read`, { method: 'POST', credentials: 'include' }).catch(() => {});
+    for (const id of r.ids || []) {
+      fetch(`/api/me/notifications/${id}/read`, { method: 'POST', credentials: 'include' }).catch(() => {});
     }
   }
 

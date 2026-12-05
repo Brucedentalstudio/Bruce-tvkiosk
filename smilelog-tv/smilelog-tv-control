@@ -23,6 +23,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kiosk_admin
+import kiosk_settings
 import notify_tts
 
 CLI = os.environ.get("SMILELOG_TV_CLI", "/usr/local/bin/smilelog-tv")
@@ -31,6 +33,7 @@ PORT = int(os.environ.get("SMILELOG_TV_CONTROL_PORT", "9333"))
 SOCKET = os.environ.get("SMILELOG_TV_SOCKET", "/run/smilelog-tv/control.sock")
 SOCKET_GROUP = os.environ.get("SMILELOG_TV_SOCKET_GROUP", "daotao")
 MODE_RE = re.compile(r"^(tv|full|training|media)$")
+PIN_FILE = os.environ.get("SMILELOG_TV_PIN", "/etc/smilelog-tv.pin")
 COOLDOWN = 5  # giây: bấm lặp trong lúc trình duyệt đang mở lại thì bỏ qua
 
 # Mã phím Linux (linux/input-event-codes.h), khai báo sẵn để không phụ thuộc evdev khi chạy thử.
@@ -127,10 +130,12 @@ class Notifier:
         return now >= start or now < end  # qua đêm khi giờ bắt đầu lớn hơn giờ kết thúc
 
     def submit(self, items, conf, mode):
-        """Trả về số thông báo thực sự được nhận (0 nếu tắt, giờ yên lặng, chế độ đào tạo, toàn trùng)."""
+        """Trả về id các thông báo được nhận. Rỗng nếu tắt, giờ yên lặng, chế độ đào tạo, toàn trùng;
+        thông báo dưới mức đã chọn (NOTIFY_LEVEL) cũng không nhận nên vẫn để chưa đọc."""
         s = settings(conf, mode)
         if not s["notify_enabled"] or mode == "training" or self._quiet(conf):
-            return 0
+            return []
+        lowest = LEVELS[s["notify_level"]]
         accepted = []
         with self.lock:
             now = time.monotonic()
@@ -140,22 +145,24 @@ class Notifier:
                 nid = item.get("id") if isinstance(item, dict) else None
                 if nid is None or nid in self.seen:
                     continue
+                severity = item.get("severity")
+                if (severity if severity in (1, 2, 3) else 1) < lowest:
+                    continue
                 self.seen[nid] = now
                 accepted.append(item)
         if not accepted:
-            return 0
+            return []
         with self.lock:
             self.pending.extend(accepted)
-        threading.Thread(target=self._speak_all,
-                         args=(accepted, s["notify_voice"], s["notify_audio_device"]), daemon=True).start()
-        return len(accepted)
+        threading.Thread(target=self._speak_all, args=(accepted, speak_options(s)), daemon=True).start()
+        return [item["id"] for item in accepted]
 
-    def _speak_all(self, items, voice, device):
+    def _speak_all(self, items, opts):
         # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
         with self.speak_lock:
             for item in items:
                 try:
-                    if not self.speak(notify_tts.speech_text(item), voice, device):
+                    if not self.speak(item, opts):
                         log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
                 except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
                     log(f"Không đọc được thông báo: {type(e).__name__}")
@@ -179,7 +186,10 @@ SETTING_DEFAULTS = {
     "NOTIFY_ENABLED": "no", "NOTIFY_POLL_SEC": "30", "NOTIFY_SHOW_SEC": "15",
     "NOTIFY_QUIET_START": "", "NOTIFY_QUIET_END": "", "NOTIFY_VOICE": notify_tts.DEFAULT_VOICE,
     "NOTIFY_AUDIO_DEVICE": "",
+    "NOTIFY_LEVEL": "all", "NOTIFY_VOLUME": "100", "NOTIFY_ENGINE": "auto",
+    "NOTIFY_VIENEU_MODEL": "nano", "NOTIFY_VIENEU_VOICE": "", "NOTIFY_HDMI_SOUND": "yes",
 }
+LEVELS = {"all": 1, "warn": 2, "alarm": 3}  # mức độ thấp nhất được đọc
 
 
 def read_conf(path=None):
@@ -229,6 +239,8 @@ def settings(conf, mode):
     voice = voice if re.match(r"^[A-Za-z0-9_.-]{1,64}$", voice) else notify_tts.DEFAULT_VOICE
     device = get("NOTIFY_AUDIO_DEVICE")
     device = device if re.match(r"^[A-Za-z0-9_.:=,-]{1,64}$", device) else ""
+    level = get("NOTIFY_LEVEL") if get("NOTIFY_LEVEL") in LEVELS else "all"
+    engine = get("NOTIFY_ENGINE") if get("NOTIFY_ENGINE") in ("auto", "vieneu", "piper") else "auto"
     return {
         "mode": mode,
         "switch_button": get("SHOW_SWITCH_BUTTON") != "no",
@@ -249,7 +261,18 @@ def settings(conf, mode):
         "notify_quiet_end": quiet_end if quiet_on else "",
         "notify_voice": voice,
         "notify_audio_device": device,
+        "notify_level": level,
+        "notify_volume": _number(get("NOTIFY_VOLUME"), 20, 100) or 100,
+        "notify_engine": engine,
+        "notify_vieneu_voice": get("NOTIFY_VIENEU_VOICE"),
     }
+
+
+def speak_options(s):
+    """Giá trị của settings() -> tuỳ chọn cho notify_tts.speak."""
+    return {"engine": s["notify_engine"], "piper_voice": s["notify_voice"],
+            "vieneu_voice": s["notify_vieneu_voice"], "device": s["notify_audio_device"],
+            "volume": s["notify_volume"]}
 
 
 def read_token():
@@ -257,7 +280,18 @@ def read_token():
         return f.read().strip()
 
 
-def make_handler(actions, token, trusted=False, notifier=None):
+# Lệnh của trang Cài đặt: đều cần token, và mã PIN nếu đã đặt.
+ADMIN_POSTS = {
+    "config": lambda admin, body: admin.save(body),
+    "test-sound": lambda admin, body: admin.test(body, voice_test=False),
+    "test-voice": lambda admin, body: admin.test(body, voice_test=True),
+    "update": lambda admin, body: admin.update(),
+    "reboot": lambda admin, body: admin.reboot(),
+    "voices": lambda admin, body: admin.install_voices(),
+}
+
+
+def make_handler(actions, token, trusted=False, notifier=None, admin=None):
     """trusted=True cho socket unix: quyền đã do nhóm của file socket kiểm soát."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -278,9 +312,18 @@ def make_handler(actions, token, trusted=False, notifier=None):
             got = self.headers.get("X-Smilelog-Token", "")
             return bool(token) and hmac.compare_digest(got.encode(), token.encode())
 
+        def pin_ok(self):
+            """Trang Cài đặt đặt mã PIN thì mọi lệnh của nó phải kèm đúng mã. Sai thì đã trả lời luôn."""
+            state = admin.pin.check(self.headers.get("X-Smilelog-Pin", ""))
+            if state != "ok":
+                self.reply(403, {"error": "pin", "state": state})
+            return state == "ok"
+
         def do_GET(self):
             if not self.authorized():
                 return self.reply(403, {"error": "forbidden"})
+            if self.path == "/config" and admin:
+                return self.pin_ok() and self.reply(200, admin.config())
             if self.path == "/mode":
                 return self.reply(200, {"mode": actions.mode(), "modes": actions.modes()})
             if self.path == "/settings":
@@ -304,13 +347,22 @@ def make_handler(actions, token, trusted=False, notifier=None):
                 if mode not in actions.modes():
                     return self.reply(404, {"error": "mode not available"})
                 return self.reply(200, {"ok": actions.run("set", mode)})
+            if path in ADMIN_POSTS and admin:
+                if not self.pin_ok():
+                    return None
+                try:
+                    body = json.loads(raw or b"{}")
+                except (ValueError, TypeError):
+                    return self.reply(400, {"error": "bad json"})
+                return self.reply(*ADMIN_POSTS[path](admin, body))
             if path == "notify" and notifier:
                 try:
                     body = json.loads(raw or b"{}")
                     items = body.get("items") if isinstance(body, dict) else None
                 except (ValueError, TypeError):
                     return self.reply(400, {"error": "bad json"})
-                return self.reply(200, {"accepted": notifier.submit(items, read_conf(), actions.mode())})
+                ids = notifier.submit(items, read_conf(), actions.mode())
+                return self.reply(200, {"accepted": len(ids), "ids": ids})
             if path not in ("toggle", "restart"):
                 return self.reply(404, {"error": "not found"})
             self.reply(200, {"ok": actions.run(path)})
@@ -385,9 +437,13 @@ def main():
     actions = Actions()
     token = read_token()
     notifier = Notifier()
+    admin = kiosk_admin.Admin(actions, notifier, read_conf, CONF, SETTING_DEFAULTS,
+                              kiosk_settings.Pin(PIN_FILE))
+    threading.Thread(target=admin.restore_sound, kwargs={"wait": lambda: time.sleep(5)}, daemon=True).start()
     threading.Thread(target=keyboard_loop, args=(actions,), daemon=True).start()
     threading.Thread(target=serve_socket, args=(actions,), daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(actions, token, notifier=notifier))
+    handler = make_handler(actions, token, notifier=notifier, admin=admin)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), handler)
     log(f"Nghe lệnh tại 127.0.0.1:{PORT}")
     server.serve_forever()
 

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Cổng phát tiếng của máy kiosk: liệt kê, công tắc tiếng HDMI, độ to và phát tiếng.
+
+Chỉ dùng thư viện chuẩn của Python 3; aplay, amixer, alsactl là chương trình ngoài (gói alsa-utils).
+"""
+import array
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+
+# "card 0: PCH [HDA Intel PCH], device 3: HDMI 0 [SAMSUNG]"
+APLAY_LINE = re.compile(r"^card (\d+): ([\w-]+) \[([^\]]*)\], device (\d+): (.*?) \[([^\]]*)\]")
+DEVICE_RE = re.compile(r"^[A-Za-z0-9_.:=,-]{1,64}$")
+
+
+def _run(args, **kwargs):
+    """Chạy lệnh ALSA với ngôn ngữ C (đầu ra không bị dịch). Lỗi hay thiếu lệnh thì trả None."""
+    kwargs.setdefault("timeout", 10)
+    try:
+        return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              env={**os.environ, "LC_ALL": "C"}, **kwargs)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def parse_outputs(text):
+    """Đầu ra của `aplay -l` -> danh sách cổng phát."""
+    outputs = []
+    hdmi_seen = {}  # thẻ -> số cổng HDMI đã gặp: công tắc IEC958 đánh số theo thứ tự này
+    for line in text.splitlines():
+        m = APLAY_LINE.match(line.strip())
+        if not m:
+            continue
+        _, card, card_name, dev, name, label = m.groups()
+        hdmi = "hdmi" in name.lower() or "hdmi" in card.lower()
+        item = {"id": f"plughw:CARD={card},DEV={dev}", "card": card, "card_name": card_name,
+                "name": name, "label": label, "hdmi": hdmi, "hdmi_index": None, "connected": None}
+        if hdmi:
+            item["hdmi_index"] = hdmi_seen.get(card, 0)
+            hdmi_seen[card] = item["hdmi_index"] + 1
+            # Cổng đang nối màn thì tên trong ngoặc là tên màn ("SAMSUNG"), không thì lặp lại tên cổng.
+            if re.fullmatch(r"HDMI \d+", name):
+                item["connected"] = label != name
+        outputs.append(item)
+    return outputs
+
+
+def list_outputs(run=_run):
+    result = run(["aplay", "-l"])
+    if result is None or result.returncode != 0:
+        return []
+    return parse_outputs(result.stdout.decode(errors="replace"))
+
+
+def find_output(device, outputs):
+    return next((o for o in outputs if o["id"] == device), None)
+
+
+def hdmi_switch(device, outputs, run=_run):
+    """True/False: công tắc tiếng của cổng HDMI đang bật hay tắt. None: cổng này không có công tắc."""
+    out = find_output(device, outputs)
+    if not out or not out["hdmi"]:
+        return None
+    result = run(["amixer", "-c", out["card"], "sget", f"IEC958,{out['hdmi_index']}"])
+    if result is None or result.returncode != 0:
+        return None
+    found = re.findall(r"\[(on|off)\]", result.stdout.decode(errors="replace"))
+    return found[-1] == "on" if found else None
+
+
+def set_hdmi_switch(device, on, outputs, run=_run, store=True):
+    """Bật/tắt công tắc; store=True thì lưu lại (còn sau khi khởi động lại). False nếu không làm được."""
+    out = find_output(device, outputs)
+    if not out or not out["hdmi"]:
+        return False
+    result = run(["amixer", "-q", "-c", out["card"], "sset", f"IEC958,{out['hdmi_index']}",
+                  "unmute" if on else "mute"])
+    if result is None or result.returncode != 0:
+        return False
+    if store:
+        run(["alsactl", "store", out["card"]])
+    return True
+
+
+def apply_volume(pcm, percent):
+    """Giảm độ to của PCM S16LE. Theo bình phương: tai nghe 50% là nhỏ đi rõ, không chỉ chút ít."""
+    if percent >= 100:
+        return pcm
+    factor = (max(percent, 0) / 100) ** 2
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) // 2 * 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    samples = array.array("h", [int(s * factor) for s in samples])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+def chime(rate=22050):
+    """Hai tiếng bíp ngắn, để thử cổng phát khi máy chưa có giọng đọc nào."""
+    samples = array.array("h")
+    for freq in (660, 880):
+        for i in range(int(rate * 0.35)):
+            fade = min(1.0, i / 500, (rate * 0.35 - i) / 500)
+            samples.append(int(12000 * fade * math.sin(2 * math.pi * freq * i / rate)))
+        samples.extend([0] * int(rate * 0.1))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+def play(chunks, rate, device="", timeout=180):
+    """Phát các đoạn PCM S16LE một kênh qua một aplay (device trống = cổng mặc định).
+
+    chunks được lấy dần, nên đoạn sau có thể còn đang tạo trong lúc đoạn trước đang phát.
+    Lỗi (sai cổng, cổng đang bận, quá giờ) thì trả False.
+    """
+    output = ["-D", device] if device else []
+    try:
+        proc = subprocess.Popen(["aplay", "-q", *output, "-r", str(rate), "-f", "S16_LE", "-t", "raw", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except OSError:
+        return False
+    killer = threading.Timer(timeout, proc.kill)  # card âm thanh treo thì không để aplay nằm mãi
+    killer.start()
+    try:
+        try:
+            for pcm in chunks:
+                proc.stdin.write(pcm)
+                proc.stdin.flush()
+            proc.stdin.close()
+        except OSError:  # aplay đã thoát: lý do nằm trong stderr
+            pass
+        error = proc.stderr.read()
+        proc.wait()
+    finally:
+        killer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for stream in (proc.stdin, proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+    if proc.returncode != 0:  # lỗi của aplay không chứa nội dung thông báo
+        print(error.decode(errors="replace").strip()[:300], file=sys.stderr, flush=True)
+    return proc.returncode == 0

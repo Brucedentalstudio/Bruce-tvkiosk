@@ -1,0 +1,74 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #f4f4f8; color: #1b1b22;
+  font: 18px/1.4 system-ui, "Segoe UI", "DejaVu Sans", sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 4px solid #912a84; outline-offset: 2px; }
+
+main { max-width: 1440px; margin: 0 auto; padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.title { flex: 1 1 420px; min-width: 0; }
+h1 { margin: 0; font-size: 36px; }
+h2 { margin: 0; font-size: 26px; }
+.columns { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.column { flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+section, .card { background: #fff; border: 1px solid #d9d9e3; border-radius: 14px; padding: 20px;
+  display: flex; flex-direction: column; gap: 14px; }
+
+button { min-height: 52px; padding: 0 20px; border: 2px solid #d9d9e3; border-radius: 12px; background: #fff;
+  font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { border-color: #2563eb; background: #2563eb; color: #fff; font-weight: 700; }
+button.wide { padding: 0 32px; }
+button.outline { border-color: #2563eb; color: #1d4ed8; font-weight: 700; padding: 0 24px; align-self: flex-start; }
+button.danger { border-color: #b91c1c; color: #b91c1c; }
+button.danger.solid { background: #b91c1c; color: #fff; }
+button.link { border: 0; background: none; color: #1d4ed8; align-self: flex-start; padding: 0; text-decoration: underline; }
+
+input[type="time"], input[type="text"], input[type="password"], select {
+  min-height: 48px; padding: 0 12px; border: 2px solid #d9d9e3; border-radius: 10px; background: #fff; min-width: 0; }
+input[type="password"] { width: 12ch; }
+input[type="range"] { flex: 1; min-width: 160px; height: 44px; accent-color: #2563eb; }
+output { width: 56px; text-align: right; font-weight: 700; }
+
+.label { font-weight: 600; }
+.hint { color: #5b5b6b; font-size: 16px; margin: 0; }
+.grow { flex: 1; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.stack { display: flex; flex-direction: column; gap: 6px; }
+.stack input { width: 100%; }
+.list { display: flex; flex-direction: column; gap: 8px; }
+.list button { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 6px 16px; text-align: left; }
+.list button span:last-child { color: #5b5b6b; font-size: 16px; font-weight: 400; }
+.list button[aria-pressed="true"] { border-color: #2563eb; background: #eff6ff; }
+.segment { display: flex; flex-wrap: wrap; gap: 8px; }
+.segment button[aria-pressed="true"] { border-color: #2563eb; background: #2563eb; color: #fff; }
+
+.switch-row { display: flex; align-items: center; gap: 16px; }
+/* Công tắc luôn kèm chữ Bật/Tắt: nhìn từ xa không chỉ dựa vào màu. */
+.switch { flex: none; width: 150px; min-height: 52px; padding: 0 4px; border: 0; background: none;
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.switch::before { content: "Tắt"; font-weight: 700; }
+.switch::after { content: ""; width: 76px; height: 44px; border-radius: 22px;
+  background: radial-gradient(circle at 22px 22px, #fff 18px, transparent 19px) #6b6b7b; }
+.switch[aria-checked="true"]::before { content: "Bật"; }
+.switch[aria-checked="true"]::after {
+  background: radial-gradient(circle at 54px 22px, #fff 18px, transparent 19px) #2563eb; }
+
+.alert { padding: 12px 16px; border-radius: 10px; background: #fef3c7; border: 1px solid #b45309; }
+.alert.small { font-size: 16px; }
+.danger-box { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: #fef2f2; border-color: #b91c1c; }
+.status { padding: 10px 16px; border-radius: 10px; font-weight: 600; border: 1px solid #b45309;
+  background: #fef3c7; color: #78350f; }
+.status.good { border-color: #0f766e; background: #f0fdfa; color: #115e59; }
+.status.bad { border-color: #b91c1c; background: #fef2f2; color: #991b1b; }
+#vieneu-box { display: flex; flex-direction: column; gap: 12px; }
+.msg { color: #0f766e; font-weight: 600; }
+.msg.bad { color: #991b1b; }
+
+#lock { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+#lock .card { width: 360px; }
+#lock input { width: 100%; text-align: center; font-size: 28px; letter-spacing: .3em; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.keypad button { min-height: 60px; font-size: 24px; }

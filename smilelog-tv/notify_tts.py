@@ -1,18 +1,31 @@
 #!/usr/bin/env python3
-"""Đọc thông báo Smilelog thành tiếng bằng Piper TTS.
+"""Đọc thông báo Smilelog thành tiếng bằng VieNeu (smilelog-tv-tts) hoặc Piper.
 
-Port từ SmilelogNotificationBot (C#): NotificationLocalizer.cs đổi i18n key + Params
-thành tiếng Việt, SpeechTemplates.json chọn mẫu câu theo mức độ Info/Warning/Alarm.
-Chỉ dùng thư viện chuẩn của Python 3; Piper và aplay là chương trình ngoài (install.sh cài).
+Port từ SmilelogNotificationBot (C#): NotificationLocalizer.cs đổi i18n key + Params thành tiếng
+Việt (nhãn vật liệu khác nhau theo engine), TtsTextNormalizer.cs đổi chữ VIẾT HOA cho VieNeu,
+SpeechTemplates.json chọn mẫu câu theo mức độ. Chỉ dùng thư viện chuẩn của Python 3; Piper là
+chương trình ngoài, VieNeu chạy trong dịch vụ riêng smilelog-tv-tts.
 """
+import http.client
+import json
+import os
+import queue
 import re
 import shutil
+import socket
 import subprocess
-import sys
+import threading
+import time
+import unicodedata
+
+import kiosk_audio
 
 PIPER_MODEL_DIR = "/var/lib/smilelog-tv/piper"
 DEFAULT_VOICE = "vi_VN-vais1000-medium"
+PIPER_RATE = 22050
 LENGTH_SCALE = 1.3  # >1 nói chậm lại, như bản C#
+TTS_SOCKET = os.environ.get("SMILELOG_TV_TTS_SOCKET", "/run/smilelog-tv-tts/tts.sock")
+VIENEU_WAIT_SEC = 120  # chọn "chỉ VieNeu" mà model còn đang nạp: chờ tối đa chừng này
 
 # Mẫu câu theo mức độ (Settings/SpeechTemplates.json của bot C#)
 TEMPLATES = {
@@ -45,6 +58,27 @@ MATERIAL_LABELS = {
     "Gingiva": ",Nướu,",
     "PIC": ",Pi,ai,xi,",
 }
+
+# VieNeu đọc được tiếng Anh: đưa từ thật, chữ viết tắt thì tách từng chữ cái.
+MATERIAL_LABELS_VIENEU = {
+    "Temporary": "Răng tạm",
+    "SurgicalGuide": "Máng hướng dẫn phẫu thuật",
+    "CoCr": "Cobalt Chrome",
+    "CompositeCeramic": "Nhựa lai sứ",
+    "Zirconia": "Zirconia",
+    "PMMA": "P M M A",
+    "TitanDisk": "Titan",
+    "Premill": "Premill",
+    "PEEK": "Peek",
+    "POM": "P O M",
+    "Model": "",
+    "Gingiva": "Nướu",
+    "PIC": "P I C",
+}
+
+# Chữ viết hoa vẫn đọc từng chữ cái; chữ viết hoa khác (tên bệnh nhân "NGUYỄN VĂN AN") đọc như từ thường.
+SPELLED = {"CAD", "CAM", "CNC", "QC", "KCS", "STL", "PDF", "ID", "PMMA", "POM", "PIC"}
+WORD = re.compile(r"[^\W\d_]+")
 
 # i18n key -> mẫu tiếng Việt (vi.json "notifications.messages"), giống NotificationLocalizer.cs
 LOCALE = {
@@ -98,58 +132,199 @@ def _spoken_date(raw):
     return f"ngày {day} tháng {month} năm {year}, lúc {hour12} giờ{minute_part} {period}"
 
 
-def _param_value(key, value):
+def _param_value(key, value, engine):
     s = "" if value is None else str(value)
     if key.lower() == "jobtype":
         return JOB_TYPE_LABELS.get(s, s)
     if key.lower() == "duedate":
         return _spoken_date(s)
     if key.lower() == "material":
-        return MATERIAL_LABELS.get(s, s)
+        labels = MATERIAL_LABELS_VIENEU if engine == "vieneu" else MATERIAL_LABELS
+        return labels.get(s, s)
     return s
 
 
-def resolve(key, params):
+def resolve(key, params, engine="piper"):
     """i18n key + Params -> tiếng Việt; thiếu param hoặc key lạ thì trả None (gọi dùng Title gốc)."""
     if not key or key not in LOCALE:
         return None
     text = LOCALE[key]
     for k, v in (params or {}).items():
-        text = text.replace("{" + k + "}", _param_value(k, v))
+        text = text.replace("{" + k + "}", _param_value(k, v, engine))
     # Còn {placeholder} nghĩa là thiếu tham số: đọc nguyên sẽ tệ hơn Title tiếng Anh gốc.
     return None if PLACEHOLDER.search(text) else text
 
 
-def speech_text(item):
+def normalize(text):
+    """Chữ VIẾT HOA từ 2 chữ cái trở lên -> Viết Hoa Đầu, để VieNeu không đánh vần. Giữ mã có số."""
+    text = unicodedata.normalize("NFC", text)
+
+    def near_digit(index, step):
+        """Có số ngay cạnh, hoặc sau một dấu nối: mã như "ZR-98", "98/PMMA" giữ nguyên chữ hoa."""
+        if 0 <= index < len(text) and text[index] in "-/._":
+            index += step
+        return 0 <= index < len(text) and text[index].isdigit()
+
+    def fix(m):
+        word = m.group(0)
+        if (len(word) < 2 or not word.isupper() or word in SPELLED
+                or near_digit(m.start() - 1, -1) or near_digit(m.end(), 1)):
+            return word
+        return word.capitalize()
+
+    return WORD.sub(fix, text)
+
+
+def speech_text(item, engine="piper"):
     """Một thông báo -> câu cần đọc. item: dict id/title/message/severity/titleKey/messageKey/params."""
     severity = SEVERITY_NAMES.get(item.get("severity"), "Info")
     template = TEMPLATES[severity]
-    title = resolve(item.get("titleKey"), item.get("params")) or item.get("title") or ""
-    message = resolve(item.get("messageKey"), item.get("params")) or item.get("message") or ""
-    return template.replace("{Title}", title).replace("{Message}", message)
+    params = item.get("params") if isinstance(item.get("params"), dict) else {}
+    title = resolve(item.get("titleKey"), params, engine) or item.get("title") or ""
+    message = resolve(item.get("messageKey"), params, engine) or item.get("message") or ""
+    text = template.replace("{Title}", str(title)).replace("{Message}", str(message))
+    return normalize(text) if engine == "vieneu" else text
 
 
-def speak(text, voice=DEFAULT_VOICE, device="", timeout=60):
-    """Nói text qua Piper -> aplay (device trống = cổng mặc định). Lỗi thì trả False, không ném exception."""
+class _UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.unix_path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.unix_path)
+        self.sock = sock
+
+
+def _connect(address, timeout):
+    """address: đường dẫn socket unix, hoặc (host, port) khi chạy thử."""
+    if isinstance(address, tuple):
+        return http.client.HTTPConnection(*address, timeout=timeout)
+    return _UnixConnection(address, timeout)
+
+
+def vieneu_status(address=TTS_SOCKET, timeout=3):
+    """{"state": "ready" | "loading" | "error" | "down", "voices": [...], "model": ...}."""
+    conn = _connect(address, timeout)
+    try:
+        conn.request("GET", "/status")
+        return json.loads(conn.getresponse().read())
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return {"state": "down", "voices": []}
+    finally:
+        conn.close()
+
+
+def synth_vieneu(text, voice="", address=TTS_SOCKET, timeout=90):
+    """-> (PCM S16LE, tần số) hoặc None."""
+    conn = _connect(address, timeout)
+    try:
+        body = json.dumps({"text": text, "voice": voice}).encode("utf-8")
+        conn.request("POST", "/synth", body, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        pcm = response.read()
+        if response.status != 200 or not pcm:
+            return None
+        return pcm, int(response.headers["X-Sample-Rate"])
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+
+
+def synth_piper(text, voice=DEFAULT_VOICE, timeout=60):
+    """-> (PCM S16LE, tần số) hoặc None."""
     piper = shutil.which("piper")
     if not piper:
-        return False
-    model = f"{PIPER_MODEL_DIR}/{voice}.onnx"
+        return None
     try:
         # subprocess.run tự giết tiến trình khi quá giờ, không để Piper treo lại.
         synth = subprocess.run(
-            [piper, "--model", model, "--length-scale", str(LENGTH_SCALE), "--output-raw"],
+            [piper, "--model", f"{PIPER_MODEL_DIR}/{voice}.onnx", "--length-scale", str(LENGTH_SCALE),
+             "--output-raw"],
             input=text.encode("utf-8"), timeout=timeout,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
-        if synth.returncode != 0 or not synth.stdout:
-            return False
-        output = ["-D", device] if device else []
-        play = subprocess.run(["aplay", "-q", *output, "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
-                              input=synth.stdout, timeout=timeout * 2,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if play.returncode != 0:  # lỗi của aplay (sai cổng, cổng đang bận) không chứa nội dung thông báo
-            print(play.stderr.decode(errors="replace").strip()[:300], file=sys.stderr, flush=True)
-        return play.returncode == 0
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+    if synth.returncode != 0 or not synth.stdout:
+        return None
+    return synth.stdout, PIPER_RATE
+
+
+def split_sentences(text, shortest=25):
+    """Chia theo dấu câu; mẩu quá ngắn ("Cảnh báo:...") ghép với câu sau cho giọng đọc liền mạch."""
+    parts = []
+    for part in (p.strip() for p in re.split(r"(?<=[.!?…])\s+", text)):
+        if not part:
+            continue
+        if parts and len(parts[-1]) < shortest:
+            parts[-1] += " " + part
+        else:
+            parts.append(part)
+    return parts
+
+
+def stream_vieneu(text, voice=""):
+    """-> (các đoạn PCM, tần số) hoặc None.
+
+    Model Turbo trên máy yếu tạo tiếng chậm cỡ bằng lúc đọc: đọc từng câu, câu sau được tạo trong lúc
+    câu trước đang phát, nên chỉ phải chờ câu đầu và chỗ ngắt nếu có cũng rơi vào giữa hai câu.
+    """
+    parts = split_sentences(text)
+    first = synth_vieneu(parts[0], voice) if parts else None
+    if first is None:
+        return None
+    ready = queue.Queue()
+
+    def produce():
+        for part in parts[1:]:
+            audio = synth_vieneu(part, voice)
+            if audio:
+                ready.put(audio[0])
+        ready.put(None)
+
+    threading.Thread(target=produce, daemon=True).start()
+
+    def chunks():
+        yield first[0]
+        while (pcm := ready.get()) is not None:
+            yield pcm
+
+    return chunks(), first[1]
+
+
+def speak(what, opts):
+    """Đọc một thông báo (dict) hoặc một câu (str). Trả về engine đã đọc, "" nếu không đọc được.
+
+    opts: engine auto|vieneu|piper, piper_voice, vieneu_voice, device, volume, wait.
+    auto: VieNeu khi sẵn sàng, không thì Piper. vieneu: chỉ VieNeu, model đang nạp thì chờ (tối đa wait giây).
+    """
+    choice = opts.get("engine", "auto")
+    volume = opts.get("volume", 100)
+    for engine in {"vieneu": ["vieneu"], "piper": ["piper"]}.get(choice, ["vieneu", "piper"]):
+        if isinstance(what, dict):
+            text = speech_text(what, engine)
+        else:
+            text = normalize(what) if engine == "vieneu" else what
+        if engine == "vieneu":
+            status = vieneu_status()
+            deadline = time.monotonic() + opts.get("wait", VIENEU_WAIT_SEC)
+            while choice == "vieneu" and status.get("state") == "loading" and time.monotonic() < deadline:
+                time.sleep(2)
+                status = vieneu_status()
+            if status.get("state") != "ready":
+                continue
+            audio = stream_vieneu(text, opts.get("vieneu_voice", ""))
+        else:
+            audio = synth_piper(text, opts.get("piper_voice") or DEFAULT_VOICE)
+            audio = audio and ([audio[0]], audio[1])
+        if audio is None:
+            continue
+        chunks, rate = audio
+        quieter = (kiosk_audio.apply_volume(pcm, volume) for pcm in chunks)
+        # Phát lỗi (sai cổng, không có loa) thì engine kia cũng sẽ lỗi: không thử lại.
+        return engine if kiosk_audio.play(quieter, rate, opts.get("device", "")) else ""
+    return ""
