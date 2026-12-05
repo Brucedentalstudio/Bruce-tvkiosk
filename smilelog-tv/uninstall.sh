@@ -17,6 +17,7 @@ systemctl daemon-reload
 systemctl enable getty@tty1.service 2>/dev/null || true
 rm -f /usr/local/bin/smilelog-tv /usr/local/bin/smilelog-tv-control /usr/local/bin/smilelog-tv-desktop
 rm -f /usr/local/bin/smilelog-tv-media
+rm -f /usr/local/bin/notify_tts.py /usr/local/bin/__pycache__/notify_tts.*.pyc
 rm -rf /var/cache/smilelog-tv/media
 rm -f /etc/udev/rules.d/99-smilelog-tv-usb.rules /usr/local/share/applications/smilelog-tv-*.desktop
 rm -f /etc/chromium/policies/managed/smilelog-tv.json /etc/chromium-browser/policies/managed/smilelog-tv.json

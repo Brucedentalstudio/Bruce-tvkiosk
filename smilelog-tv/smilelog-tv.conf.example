@@ -155,3 +155,24 @@ AUTO_UPDATE_CHECK_MIN="10"
 # Webhook nhận báo động (POST JSON {"text": "..."}), ví dụ Make, n8n, Slack.
 # Để trống thì chỉ ghi log (xem bằng: smilelog-tv status).
 ALERT_WEBHOOK=""
+
+# --- Đọc thông báo Smilelog (loa + popup trên màn hình) ---
+# "yes" rồi chạy lại sudo ./install.sh (lần đầu cài Piper TTS và tải giọng tiếng Việt ~60 MB).
+# Thông báo mới từ Smilelog sẽ được đọc to qua loa và hiện popup góc trên bên phải màn hình.
+# Dùng đúng phiên đăng nhập của trình duyệt kiosk, không cần tài khoản riêng; chỉ đọc thông báo
+# MỚI kể từ lúc bật tính năng (thông báo có sẵn khi bật coi như đã biết). Chế độ Đào tạo không đọc.
+# Lưu ý: Smilelog gắn thông báo theo tài khoản, nên TV chỉ đọc thông báo gửi cho chính tài khoản đang
+# đăng nhập, và thông báo TV đã nhận sẽ bị ĐÁNH DẤU ĐÃ ĐỌC trên tài khoản đó. Nên dùng tài khoản riêng
+# cho TV, không dùng tài khoản của một người đang làm việc.
+NOTIFY_ENABLED="no"
+# Số giây giữa hai lần kiểm tra thông báo mới (10 đến 300).
+NOTIFY_POLL_SEC="30"
+# Popup hiện NOTIFY_SHOW_SEC giây (Báo động khẩn cấp tự nhân 3).
+NOTIFY_SHOW_SEC="15"
+# Giờ yên lặng: không đọc to, không popup. Ví dụ NOTIFY_QUIET_START="22:00", NOTIFY_QUIET_END="06:30"
+# (qua đêm được). Để trống là đọc 24/7.
+NOTIFY_QUIET_START=""
+NOTIFY_QUIET_END=""
+# Giọng đọc (thư mục /var/lib/smilelog-tv/piper/). Mặc định giọng vais1000; giọng khác phải tự chép
+# file .onnx và .onnx.json vào thư mục đó.
+NOTIFY_VOICE="vi_VN-vais1000-medium"

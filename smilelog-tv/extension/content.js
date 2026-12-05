@@ -370,3 +370,135 @@
   setInterval(load, 60000);
   setInterval(tick, 1000);
 })();
+
+// Đọc thông báo Smilelog: poll API với cookie phiên của tab này, chỉ báo thông báo MỚI và chưa đọc
+// (lần poll đầu chỉ ghi nhận, không đọc lại thông báo cũ khi vừa bật máy), gửi cho dịch vụ trên máy để
+// đọc to và hiện popup, dịch vụ nhận thì mới đánh dấu đã đọc. Nhiều tab cùng poll: dịch vụ lọc trùng theo id.
+(() => {
+  if (window.top !== window || window.smilelogTvNotify) return;
+  window.smilelogTvNotify = true;
+  const SEEN_KEY = 'smilelog-tv-notify-seen';
+  const Z = 2147483645;
+  const COLORS = { Info: '#1d4ed8', Warning: '#b45309', Alarm: '#b91c1c' };
+  let cfg = {};
+  let enabled = false;
+  let lastPoll = -Infinity;
+  let lastFetchPending = -Infinity;
+  let popup = null;
+  let popupTimer = 0;
+
+  const send = (action, extra) => new Promise((ok) => {
+    try {
+      chrome.runtime.sendMessage({ action, ...extra }, (r) => ok((!chrome.runtime.lastError && r) || {}));
+    } catch (e) {
+      ok({});
+    }
+  });
+
+  const seenIds = () => {
+    try {
+      return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) || '[]'));
+    } catch (e) {
+      return new Set();
+    }
+  };
+  const saveSeen = (ids) => {
+    try {
+      sessionStorage.setItem(SEEN_KEY, JSON.stringify([...ids].slice(-500)));
+    } catch (e) { /* sessionStorage đầy hoặc bị chặn: bỏ dedup giữa các lần tải tab */ }
+  };
+
+  function hidePopup() {
+    clearTimeout(popupTimer);
+    if (popup) popup.remove();
+    popup = null;
+  }
+
+  function showPopup(items) {
+    hidePopup();
+    const worst = items.some((n) => n.severity === 3) ? 3 : items.some((n) => n.severity === 2) ? 2 : 1;
+    const color = COLORS[worst === 3 ? 'Alarm' : worst === 2 ? 'Warning' : 'Info'];
+    popup = document.createElement('div');
+    popup.id = 'smilelog-tv-notify';
+    popup.style.cssText = `position:fixed;top:12px;right:12px;z-index:${Z};max-width:420px;` +
+      'border-radius:12px;padding:14px 16px;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.45);' +
+      `background:${color};font:500 15px/1.4 system-ui,"DejaVu Sans",sans-serif;cursor:pointer`;
+    popup.textContent = items.map((n) => n.title || n.message || '').filter(Boolean).join('\n') || 'Thông báo mới';
+    popup.style.whiteSpace = 'pre-line';
+    popup.addEventListener('click', hidePopup);
+    document.documentElement.appendChild(popup);
+    const sec = (cfg.notify_show_sec || 15) * (worst === 3 ? 3 : 1) * 1000;
+    popupTimer = setTimeout(hidePopup, sec);
+  }
+
+  async function poll() {
+    let res;
+    try {
+      res = await fetch('/api/me/notifications?take=20', { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    } catch (e) {
+      return;
+    }
+    if (!res.ok) return;
+    let list;
+    try {
+      list = await res.json();
+    } catch (e) {
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    const seen = seenIds();
+    const fresh = [];
+    for (const n of list) {
+      if (n && n.id != null && !seen.has(n.id)) {
+        seen.add(n.id);
+        if (window.smilelogTvNotifyPrimed && !n.isRead) fresh.push(n);
+      }
+    }
+    fresh.reverse(); // máy chủ trả mới nhất trước: đọc theo thứ tự xảy ra
+    const primed = window.smilelogTvNotifyPrimed;
+    window.smilelogTvNotifyPrimed = true;
+    saveSeen(seen);
+    if (!primed || !fresh.length) return;
+    const items = fresh.map((n) => ({
+      id: n.id, title: n.title || '', message: n.message || '', severity: n.severity,
+      titleKey: n.titleKey || null, messageKey: n.messageKey || null, params: n.params || null,
+    }));
+    const r = await send('notify', { items });
+    if (!r.accepted) return; // dịch vụ tắt, giờ yên lặng hoặc tab khác đã gửi: để nguyên chưa đọc
+    for (const it of items) {
+      fetch(`/api/me/notifications/${it.id}/read`, { method: 'POST', credentials: 'include' }).catch(() => {});
+    }
+  }
+
+  async function fetchPending() {
+    if (document.hidden) return; // lấy là xoá khỏi hàng đợi: tab nền lấy thì popup không ai thấy
+    const r = await send('pendingNotifs');
+    const items = r && r.items;
+    if (Array.isArray(items) && items.length) showPopup(items);
+  }
+
+  function tickNotify() {
+    if (!enabled) return;
+    const now = Date.now();
+    if (now - lastPoll >= (cfg.notify_poll_sec || 30) * 1000) {
+      lastPoll = now;
+      poll();
+    }
+    if (now - lastFetchPending >= 5000) {
+      lastFetchPending = now;
+      fetchPending();
+    }
+  }
+
+  const loadCfg = () => send('settings').then((s) => {
+    cfg = s && !s.error ? s : {};
+    enabled = !!cfg.notify_enabled;
+    if (!enabled) {
+      hidePopup();
+      window.smilelogTvNotifyPrimed = false;
+    }
+  });
+  loadCfg();
+  setInterval(loadCfg, 60000);
+  setInterval(tickNotify, 1000);
+})();

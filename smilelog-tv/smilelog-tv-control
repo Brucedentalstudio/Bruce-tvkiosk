@@ -22,6 +22,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import notify_tts
+
 CLI = os.environ.get("SMILELOG_TV_CLI", "/usr/local/bin/smilelog-tv")
 TOKEN_FILE = os.environ.get("SMILELOG_TV_TOKEN", "/etc/smilelog-tv.token")
 PORT = int(os.environ.get("SMILELOG_TV_CONTROL_PORT", "9333"))
@@ -101,6 +104,68 @@ class Hotkeys:
             self.trigger(HOTKEYS[code])
 
 
+class Notifier:
+    """Nhận thông báo từ tiện ích: đọc to lần, giữ lại cho popup. Nhiều tab gửi trùng thì chỉ lần đầu."""
+
+    DEDUP_SEC = 600  # cùng id trong khoảng này coi như trùng
+
+    def __init__(self, speak=notify_tts.speak):
+        self.speak = speak
+        self.lock = threading.Lock()
+        self.speak_lock = threading.Lock()  # một loa: mỗi lúc chỉ một đợt được đọc
+        self.pending = []  # chờ content.js lấy hiện popup
+        self.seen = {}  # id -> thời điểm nhận, để lọc trùng giữa các tab
+
+    def _quiet(self, conf):
+        s = settings(conf, "tv")
+        start, end = s["notify_quiet_start"], s["notify_quiet_end"]
+        if not start or not end:
+            return False
+        now = time.strftime("%H:%M")
+        if start < end:
+            return start <= now < end
+        return now >= start or now < end  # qua đêm khi giờ bắt đầu lớn hơn giờ kết thúc
+
+    def submit(self, items, conf, mode):
+        """Trả về số thông báo thực sự được nhận (0 nếu tắt, giờ yên lặng, chế độ đào tạo, toàn trùng)."""
+        s = settings(conf, mode)
+        if not s["notify_enabled"] or mode == "training" or self._quiet(conf):
+            return 0
+        accepted = []
+        with self.lock:
+            now = time.monotonic()
+            for k in [k for k, t in self.seen.items() if now - t > self.DEDUP_SEC]:
+                del self.seen[k]
+            for item in items if isinstance(items, list) else []:
+                nid = item.get("id") if isinstance(item, dict) else None
+                if nid is None or nid in self.seen:
+                    continue
+                self.seen[nid] = now
+                accepted.append(item)
+        if not accepted:
+            return 0
+        with self.lock:
+            self.pending.extend(accepted)
+        voice = s["notify_voice"]
+        threading.Thread(target=self._speak_all, args=(accepted, voice), daemon=True).start()
+        return len(accepted)
+
+    def _speak_all(self, items, voice):
+        # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
+        with self.speak_lock:
+            for item in items:
+                try:
+                    if not self.speak(notify_tts.speech_text(item), voice):
+                        log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
+                except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
+                    log(f"Không đọc được thông báo: {type(e).__name__}")
+
+    def take_pending(self):
+        with self.lock:
+            items, self.pending = self.pending, []
+        return items
+
+
 CONF = os.environ.get("SMILELOG_TV_CONF", "/etc/smilelog-tv.conf")
 CONF_LINE = re.compile(r"""^([A-Z_][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s#"']*))\s*(?:#.*)?$""")
 HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -111,6 +176,8 @@ SETTING_DEFAULTS = {
     "BURNIN_SAVER_EVERY_MIN": "60", "BURNIN_SAVER_SEC": "60",
     "DIM_START": "22:00", "DIM_END": "05:00", "DIM_LEVEL": "0.3",
     "KHO_ROTATE_SEC": "30", "KHO_ROTATE_STAGES": "MAU,CAD,CAM,CAMNGUOI,SU,COMPOSITE,QC",
+    "NOTIFY_ENABLED": "no", "NOTIFY_POLL_SEC": "30", "NOTIFY_SHOW_SEC": "15",
+    "NOTIFY_QUIET_START": "", "NOTIFY_QUIET_END": "", "NOTIFY_VOICE": notify_tts.DEFAULT_VOICE,
 }
 
 
@@ -155,6 +222,10 @@ def settings(conf, mode):
     dim_on = bool(HHMM.match(dim_start) and HHMM.match(dim_end)) and dim_start != dim_end
     stages = get("KHO_ROTATE_STAGES")
     stages = stages.split(",") if STAGES.match(stages) and stages.count(",") < 30 else []
+    quiet_start, quiet_end = get("NOTIFY_QUIET_START"), get("NOTIFY_QUIET_END")
+    quiet_on = bool(HHMM.match(quiet_start) and HHMM.match(quiet_end)) and quiet_start != quiet_end
+    voice = get("NOTIFY_VOICE")
+    voice = voice if re.match(r"^[A-Za-z0-9_.-]{1,64}$", voice) else notify_tts.DEFAULT_VOICE
     return {
         "mode": mode,
         "switch_button": get("SHOW_SWITCH_BUTTON") != "no",
@@ -168,6 +239,12 @@ def settings(conf, mode):
         "timezone": _timezone(get("TIMEZONE")) if get("TIMEZONE") else None,
         "rotate_sec": _number(get("KHO_ROTATE_SEC"), 5, 3600) if stages else 0,
         "rotate_stages": stages,
+        "notify_enabled": get("NOTIFY_ENABLED") == "yes",
+        "notify_poll_sec": _number(get("NOTIFY_POLL_SEC"), 10, 300),
+        "notify_show_sec": _number(get("NOTIFY_SHOW_SEC"), 3, 120),
+        "notify_quiet_start": quiet_start if quiet_on else "",
+        "notify_quiet_end": quiet_end if quiet_on else "",
+        "notify_voice": voice,
     }
 
 
@@ -176,7 +253,7 @@ def read_token():
         return f.read().strip()
 
 
-def make_handler(actions, token, trusted=False):
+def make_handler(actions, token, trusted=False, notifier=None):
     """trusted=True cho socket unix: quyền đã do nhóm của file socket kiểm soát."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -184,9 +261,9 @@ def make_handler(actions, token, trusted=False):
             pass
 
         def reply(self, status, body):
-            data = json.dumps(body).encode()
+            data = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -204,9 +281,17 @@ def make_handler(actions, token, trusted=False):
                 return self.reply(200, {"mode": actions.mode(), "modes": actions.modes()})
             if self.path == "/settings":
                 return self.reply(200, settings(read_conf(), actions.mode()))
+            if self.path == "/pendingNotifs" and notifier:
+                return self.reply(200, {"items": notifier.take_pending()})
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):
+            # Đọc hết body trước khi trả lời lỗi, nếu không client nhận ConnectionReset.
+            try:
+                length = min(max(int(self.headers.get("Content-Length", 0)), 0), 64 * 1024)
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length)
             if not self.authorized():
                 return self.reply(403, {"error": "forbidden"})
             path = self.path.strip("/")
@@ -215,6 +300,13 @@ def make_handler(actions, token, trusted=False):
                 if mode not in actions.modes():
                     return self.reply(404, {"error": "mode not available"})
                 return self.reply(200, {"ok": actions.run("set", mode)})
+            if path == "notify" and notifier:
+                try:
+                    body = json.loads(raw or b"{}")
+                    items = body.get("items") if isinstance(body, dict) else None
+                except (ValueError, TypeError):
+                    return self.reply(400, {"error": "bad json"})
+                return self.reply(200, {"accepted": notifier.submit(items, read_conf(), actions.mode())})
             if path not in ("toggle", "restart"):
                 return self.reply(404, {"error": "not found"})
             self.reply(200, {"ok": actions.run(path)})
@@ -274,6 +366,7 @@ def serve_socket(actions, path=SOCKET, group=SOCKET_GROUP):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         os.unlink(path)
+    # Không đưa notifier vào đây: socket chỉ để đổi chế độ, thông báo (có tên bệnh nhân) không đi qua.
     server = UnixHTTPServer(path, make_handler(actions, "", trusted=True))
     try:
         os.chown(path, 0, grp.getgrnam(group).gr_gid)
@@ -287,9 +380,10 @@ def serve_socket(actions, path=SOCKET, group=SOCKET_GROUP):
 def main():
     actions = Actions()
     token = read_token()
+    notifier = Notifier()
     threading.Thread(target=keyboard_loop, args=(actions,), daemon=True).start()
     threading.Thread(target=serve_socket, args=(actions,), daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(actions, token))
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(actions, token, notifier=notifier))
     log(f"Nghe lệnh tại 127.0.0.1:{PORT}")
     server.serve_forever()
 
