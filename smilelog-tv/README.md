@@ -75,7 +75,7 @@ Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau 
 
 | Cách | Thao tác |
 |---|---|
-| **Nút nổi** ⇄ góc dưới bên trái | Bấm ⇄ để mở bảng, bấm **"Chuyển sang …"** (một nút cho mỗi chế độ khác) để xác nhận. Bảng có thêm **"Mở lại trình duyệt"**, tự đóng sau 8 giây |
+| **Nút nổi** ⇄ góc dưới bên trái | Bấm ⇄ để mở bảng, bấm **"Chuyển sang …"** (một nút cho mỗi chế độ khác) để xác nhận. Bảng có thêm **"Cài đặt"** và **"Mở lại trình duyệt"**, tự đóng sau 8 giây |
 | **Phím tắt** (cắm bàn phím USB hoặc không dây) | **Ctrl+Alt+M** đổi vòng Màn TV → Ca & Kho việc → Đào tạo → Trình chiếu → Màn TV (bỏ qua chế độ chưa bật); **Ctrl+Alt+R** mở lại trình duyệt. Dùng được cả trong chế độ Đào tạo |
 | **Biểu tượng** trong chế độ Đào tạo | **Quay về Ca & Kho việc**, **Quay về Màn TV** trên thanh bên trái |
 | **SSH** | `sudo smilelog-tv mode tv`, `mode full`, `mode training`, `mode media`, `mode toggle`, hoặc `mode` để xem chế độ hiện tại |
@@ -88,6 +88,49 @@ Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau 
   Phím tắt vẫn dùng được.
 - Nút và phím tắt gọi dịch vụ `smilelog-tv-control` chỉ nghe trong máy (`127.0.0.1:9333`) và cần
   mã khoá trong `/etc/smilelog-tv.token`, nên trang web khác mở trên máy không đổi được chế độ.
+
+## Trang Cài đặt trên TV
+
+Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/etc/smilelog-tv.conf` và áp dụng trong 1 phút. Bỏ đó 3 phút thì trang tự đóng.
+
+| Mục | Chỉnh được |
+|---|---|
+| Âm thanh | Cổng phát tiếng, công tắc tiếng cổng HDMI, loa Bluetooth, độ to giọng đọc, phát câu thử |
+| Đọc thông báo | Bật/tắt, mức đọc (tất cả, cảnh báo trở lên, chỉ khẩn cấp), giờ yên lặng, nhịp kiểm tra, thời gian popup |
+| Giọng đọc | Tự động, VieNeu hoặc Piper; model và giọng VieNeu; nghe thử |
+| Màn hình | Chế độ, màn chờ chống lưu ảnh, làm tối ban đêm, Kho việc tự xoay bước |
+| Máy | Bản đang chạy, mở lại trình duyệt, cập nhật ngay, khởi động lại, mã PIN |
+
+- Đặt mã PIN (4 đến 8 số) để người đi ngang không đổi được. Quên mã: `sudo smilelog-tv pin reset`. Mã PIN chỉ khoá trang Cài đặt; nút đổi chế độ và phím tắt vẫn dùng như cũ.
+- `SHOW_SWITCH_BUTTON="no"` ẩn nút ⇄ thì cũng không vào được trang này.
+- Công tắc tiếng cổng HDMI hay bị dịch vụ âm thanh của hệ điều hành tắt (mỗi lần có phiên đăng nhập mới, ví dụ SSH). Đang để **Bật** thì máy tự bật lại ngay trước mỗi lần đọc.
+
+### Loa Bluetooth
+
+1. Trang Cài đặt, mục **Âm thanh**: gạt **Loa Bluetooth** sang Bật rồi bấm **Lưu**. Lần đầu máy tải và cài BlueZ cùng BlueALSA (khoảng 1 phút, cần mạng).
+2. Đưa loa vào chế độ ghép đôi, bấm **Tìm loa**, rồi **Ghép đôi** ở dòng tên loa.
+3. Loa vừa ghép được chọn sẵn làm cổng phát: bấm **Lưu**, rồi **Phát câu thử**.
+
+- Loa tắt, hết pin hoặc để xa thì máy **tự đọc ra HDMI**, không mất thông báo. Có loa lại thì tự dùng lại loa (thử nối lại cách nhau ít nhất 1 phút).
+- Máy cần có Bluetooth (mini PC có card Wi-Fi/Bluetooth, hoặc USB Bluetooth). Không có thì mục này không hiện.
+- Loa cần nhập mã PIN khi ghép đôi thì không ghép được trên trang này.
+- Máy không hiện ra cho thiết bị khác tìm, và không nhận nhạc từ điện thoại.
+- Đặt mã PIN trang Cài đặt nếu không muốn người đi ngang ghép loa khác.
+- Nhật ký: `sudo journalctl -u bluetooth -u bluealsa -u smilelog-tv-control -n 40`.
+
+### Đọc thông báo và giọng đọc
+
+Quy tắc đọc: **không đọc mã số ca** (dạng `KH999.26001.A`), kể cả khi mã nằm trong bình luận hay lý do; popup trên màn hình giữ nguyên.
+
+Hai giọng đọc, đều chạy ngay trên máy:
+
+| Giọng | Đặc điểm |
+|---|---|
+| **Piper** | Nhẹ (khoảng 250 MB RAM), đọc nhanh, tiếng Anh kém |
+| **VieNeu Nano** (mặc định) | 24 kHz, khoảng 0,6 GB RAM, tạo tiếng trong chừng nửa thời gian đọc |
+| **VieNeu Turbo** | 48 kHz, hay hơn, khoảng 2,1 GB RAM, trên i3-7100T tạo chậm hơn lúc đọc một chút |
+
+(Đo trên mini PC i3-7100T.) VieNeu cần máy từ 4 GB RAM và khoảng 4 GB ổ trống; lần đầu tải 1 đến 2 GB, cài ở nền bằng `smilelog-tv-voices` (xem: `journalctl -u smilelog-tv-voices -f`). Trong lúc cài hoặc nạp model, chế độ **Tự động** đọc bằng Piper. VieNeu chạy trong dịch vụ `smilelog-tv-tts` bằng tài khoản riêng không có quyền mạng. Trên Raspberry Pi chỉ cài khi đặt `NOTIFY_ENGINE="vieneu"`.
 
 ## In phiếu, tải file, tải ảnh lên, tab mới
 
@@ -271,6 +314,8 @@ sudo smilelog-tv mode full  # đổi chế độ (tv | full | training | media |
 sudo smilelog-tv doctor     # kiểm tra máy, gửi kết quả cho người hỗ trợ
 sudo smilelog-tv update     # cập nhật ngay từ GitHub
 sudo smilelog-tv printer list  # máy in (add TÊN IP | default TÊN | test)
+sudo smilelog-tv pin reset  # quên mã PIN của trang Cài đặt
+sudo smilelog-tv-voices     # cài lại giọng đọc và Bluetooth (khi lần cài trước mất mạng)
 sudo journalctl -u smilelog-tv-control -n 20  # nhật ký phím tắt và nút nổi
 sudo smilelog-tv screen off # tắt TV ngay (screen on để bật)
 sudo ./install.sh           # chạy lại sau khi sửa /etc/smilelog-tv.conf

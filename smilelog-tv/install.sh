@@ -67,6 +67,13 @@ install -m 755 "$HERE/smilelog-tv" /usr/local/bin/smilelog-tv
 install -D -m 644 "$HERE/screensaver.html" /usr/local/share/smilelog-tv/screensaver.html
 install -m 755 "$HERE/smilelog-tv-control" /usr/local/bin/smilelog-tv-control
 install -m 755 "$HERE/smilelog-tv-desktop" /usr/local/bin/smilelog-tv-desktop
+# Các mô-đun nằm cùng thư mục với smilelog-tv-control (control import khi chạy).
+install -m 644 "$HERE/notify_tts.py" "$HERE/kiosk_admin.py" "$HERE/kiosk_audio.py" "$HERE/kiosk_bt.py" "$HERE/kiosk_settings.py" /usr/local/bin/
+# Giọng đọc: smilelog-tv-voices cài (chạy nền ở cuối), smilelog-tv-tts giữ model VieNeu.
+install -m 755 "$HERE/smilelog-tv-voices" "$HERE/smilelog-tv-tts" /usr/local/bin/
+# Trang Cài đặt hiện bản đang chạy: cài từ thư mục khác /opt/smilelog-tv-src là cài tay.
+if [ "$HERE" = "${SMILELOG_TV_SRC:-/opt/smilelog-tv-src}/smilelog-tv" ]; then from=git; else from="Cài tay lúc $(date '+%d/%m/%Y %H:%M')"; fi
+echo "$from" >/usr/local/share/smilelog-tv/installed-from
 
 if [ -n "${TIMEZONE:-}" ]; then
   timedatectl set-timezone "$TIMEZONE"
@@ -128,18 +135,25 @@ echo "==> Phím tắt và nút đổi chế độ"
 [ -s /etc/smilelog-tv.token ] || (umask 077 && head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >/etc/smilelog-tv.token)
 EXT=/usr/local/share/smilelog-tv/extension
 install -d -m 750 -g "$KIOSK_USER" "$EXT"
-install -m 640 -g "$KIOSK_USER" "$HERE/extension/background.js" "$HERE/extension/content.js" "$HERE/extension/tabs.js" "$EXT/"
+for f in content.js tabs.js settings.html settings.css settings.js; do
+  install -m 640 -g "$KIOSK_USER" "$HERE/extension/$f" "$EXT/"
+done
+# Chromium giữ service worker đã đăng ký trong hồ sơ, đổi số phiên bản trong manifest vẫn chạy mã cũ (đo trên
+# Chromium 156): chỉ khi TÊN FILE đổi nó mới nạp mã mới. Vì vậy background.js được cài với tên theo nội dung.
+background="background-$(sha256sum "$HERE/extension/background.js" | cut -c1-12).js"
+rm -f "$EXT"/background*.js
+install -m 640 -g "$KIOSK_USER" "$HERE/extension/background.js" "$EXT/$background"
 jq -n --arg t "$(cat /etc/smilelog-tv.token)" '{token: $t}' | install -m 640 -g "$KIOSK_USER" /dev/stdin "$EXT/token.json"
 # Nút chỉ hiện trên các trang Smilelog: tên miền của TV_URL, APP_URL và APP_HOSTS (cả tên miền con).
 hosts=$(printf '%s\n' "${TV_URL:-}" "${APP_URL:-}" | sed -nE 's#^https?://([^/:]+).*#\1#p'; tr ' ' '\n' <<<"${APP_HOSTS:-}")
 matches=$(printf '%s\n' "$hosts" | sort -u | jq -R 'select(length > 0) | ("https://" + .), ("https://*." + .) | . + "/*"' | jq -s .)
 # Chế độ Trình chiếu: trang Trình chiếu chạy ở http://127.0.0.1:MEDIA_PORT nên nút ⇄ cũng cần hiện ở đó.
 [ "${ENABLE_MEDIA:-no}" = yes ] && matches=$(jq --arg o "http://127.0.0.1:${MEDIA_PORT:-9334}/*" '. + [$o]' <<<"$matches")
-# Chromium giữ background.js cũ của tiện ích (service worker đã đăng ký trong hồ sơ) cho tới khi số phiên bản
-# trong manifest đổi: cài bản mới mà giữ "1.0" thì nút ⇄ vẫn chạy mã cũ, không chuyển được sang chế độ mới.
+# Chromium chỉ đăng ký lại service worker khi số phiên bản đổi (cùng với tên file ở trên mới nạp được mã mới).
 # Mỗi lần cài đặt một số phiên bản mới theo giờ cài (mỗi phần tối đa 65535, không có số 0 đứng đầu).
 ext_version="1.$(date +%y%j).$((10#$(date +%H%M))).$((10#$(date +%S)))"
-jq --argjson m "$matches" --arg v "$ext_version" '.content_scripts[0].matches = $m | .version = $v' \
+jq --argjson m "$matches" --arg v "$ext_version" --arg b "$background" \
+  '.content_scripts[0].matches = $m | .version = $v | .background.service_worker = $b' \
   "$HERE/extension/manifest.template.json" |
   install -m 640 -g "$KIOSK_USER" /dev/stdin "$EXT/manifest.json"
 
@@ -382,6 +396,7 @@ EOF
 cat >"$UNITS/smilelog-tv-control.service" <<EOF
 [Unit]
 Description=Smilelog Màn TV: phím tắt và nút đổi chế độ
+After=sound.target alsa-restore.service
 
 [Service]
 ExecStart=/usr/local/bin/smilelog-tv-control
@@ -519,6 +534,16 @@ fi
 # Bật kiosk hoặc giao diện Đào tạo theo MODE; tắt màn đăng nhập Ubuntu khi chạy kiosk để hai bên
 # không giành màn hình.
 /usr/local/bin/smilelog-tv apply
+
+# Cuối cùng mới cài giọng đọc, để apt của phần trên không tranh khoá. Chạy nền: VieNeu tải 1 đến 2 GB.
+if [ "${NOTIFY_ENABLED:-no}" = yes ] || [ "${NOTIFY_BLUETOOTH:-no}" = yes ] || [ -e "$UNITS/smilelog-tv-tts.service" ]; then
+  echo "==> Giọng đọc và loa Bluetooth (cài ở nền)"
+  if systemd-run --collect --quiet --unit=smilelog-tv-voices /usr/local/bin/smilelog-tv-voices; then
+    echo "    Xem tiến độ: journalctl -u smilelog-tv-voices -f"
+  else
+    echo "    Không mở được (đang có lượt cài chạy?): chạy tay sudo smilelog-tv-voices"
+  fi
+fi
 
 cat <<EOF
 

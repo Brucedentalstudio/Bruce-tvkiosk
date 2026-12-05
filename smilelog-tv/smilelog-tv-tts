@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""smilelog-tv-tts: giữ model VieNeu-TTS trong bộ nhớ, đổi văn bản thành tiếng cho smilelog-tv-control.
+
+Chạy bằng Python của môi trường riêng (/opt/smilelog-tv-tts/venv), tài khoản smilelog-tts, không có
+mạng; chỉ nghe socket unix nên chỉ root (smilelog-tv-control) gọi được. Không ghi nội dung câu vào log
+(thông báo có tên bệnh nhân).
+
+  smilelog-tv-tts              chạy dịch vụ
+  smilelog-tv-tts --provision  tải model về máy rồi thoát (lúc cài, còn mạng)
+
+GET /status -> {"state": "loading|ready|error", "model": "nano|turbo", "voices": [[nhãn, mã]]}
+POST /synth {"text": "...", "voice": "mã hoặc trống"} -> PCM S16LE một kênh, header X-Sample-Rate
+"""
+import json
+import os
+import re
+import socketserver
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler
+
+CONF = os.environ.get("SMILELOG_TV_CONF", "/etc/smilelog-tv.conf")
+SOCKET = os.environ.get("SMILELOG_TV_TTS_SOCKET", "/run/smilelog-tv-tts/tts.sock")
+MAX_TEXT = 2000
+RATES = {"turbo": 48000, "nano": 24000}
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def configured_model(path=CONF):
+    """NOTIFY_VIENEU_MODEL trong file cấu hình; thiếu hoặc sai thì nano."""
+    model = "nano"
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"""^\s*NOTIFY_VIENEU_MODEL=["']?(turbo|nano)\b""", line)
+                if m:
+                    model = m.group(1)
+    except OSError:
+        pass
+    return model
+
+
+def load_vieneu(model):
+    """Nạp thư viện (nặng) và model.
+
+    Đo trên i3-7100T (2 nhân, không VNNI): Nano tạo tiếng trong khoảng nửa thời gian đọc, 0,6 GB RAM;
+    Turbo hay hơn nhưng chậm hơn lúc đọc một chút, 2,1 GB. Turbo dùng fp32: bản int8 cần CPU có VNNI
+    mới không méo tiếng.
+    """
+    from vieneu import Vieneu
+
+    return Vieneu(mode="v3nano") if model == "nano" else Vieneu()
+
+
+def to_pcm(audio):
+    """float32 [-1, 1] -> PCM S16LE."""
+    import numpy
+
+    return (numpy.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
+class Engine:
+    """Một model, mỗi lúc một câu (CPU yếu: chạy song song chỉ chậm thêm)."""
+
+    def __init__(self, model, load=load_vieneu, encode=to_pcm):
+        self.model, self._load, self._encode = model, load, encode
+        self.state, self.voices, self.tts = "loading", [], None
+        self.lock = threading.Lock()
+
+    def start(self):
+        try:
+            tts = self._load(self.model)
+            self.voices = [list(v) if isinstance(v, (list, tuple)) else [str(v), str(v)]
+                           for v in tts.list_preset_voices()]
+            tts.infer("Xin chào.")  # làm nóng: câu thật đầu tiên không phải chờ thêm
+            self.rate = int(getattr(tts, "sample_rate", 0)) or RATES[self.model]
+            self.tts, self.state = tts, "ready"
+            log(f"VieNeu {self.model} sẵn sàng, {len(self.voices)} giọng")
+        except Exception as e:
+            self.state = "error"
+            log(f"Không nạp được VieNeu {self.model}: {type(e).__name__}: {e}")
+
+    def status(self):
+        return {"state": self.state, "model": self.model, "voices": self.voices}
+
+    def synth(self, text, voice=""):
+        """-> (PCM, tần số). Giọng không có trong model (đổi model, gõ sai) thì dùng giọng mặc định."""
+        known = {v[1] for v in self.voices}
+        kwargs = {"voice": voice} if voice in known else {}
+        with self.lock:
+            audio = self.tts.infer(text, **kwargs)
+        return self._encode(audio), self.rate
+
+
+def make_handler(engine):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def reply(self, status, body, content_type="application/json; charset=utf-8", headers=()):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            for name, value in headers:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def error(self, status, message):
+            self.reply(status, json.dumps({"error": message}).encode())
+
+        def do_GET(self):
+            if self.path != "/status":
+                return self.error(404, "not found")
+            self.reply(200, json.dumps(engine.status(), ensure_ascii=False).encode())
+
+        def do_POST(self):
+            try:
+                length = min(max(int(self.headers.get("Content-Length", 0)), 0), 64 * 1024)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                text, voice = str(body.get("text", "")).strip(), str(body.get("voice", ""))
+            except (ValueError, TypeError, AttributeError):
+                return self.error(400, "bad json")
+            if self.path != "/synth":
+                return self.error(404, "not found")
+            if not text:
+                return self.error(400, "no text")
+            if engine.state != "ready":
+                return self.error(503, engine.state)
+            try:
+                pcm, rate = engine.synth(text[:MAX_TEXT], voice)
+            except Exception as e:  # không ghi nội dung câu vào log
+                log(f"Không đọc được một câu: {type(e).__name__}")
+                return self.error(500, type(e).__name__)
+            self.reply(200, pcm, "audio/L16", [("X-Sample-Rate", str(rate))])
+
+    return Handler
+
+
+def serve(engine, path=SOCKET):
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+        def get_request(self):
+            request, _ = super().get_request()
+            return request, ("local", 0)  # BaseHTTPRequestHandler cần client_address dạng (host, port)
+
+    if os.path.exists(path):
+        os.unlink(path)
+    server = Server(path, make_handler(engine))
+    os.chmod(path, 0o600)
+    log(f"Nghe tại {path}")
+    server.serve_forever()
+
+
+def main(argv):
+    engine = Engine(configured_model())
+    if "--provision" in argv:
+        engine.start()
+        return 0 if engine.state == "ready" else 1
+    # Nạp ở luồng phụ: trong lúc nạp, /status đã trả lời để bên kia đọc tạm bằng Piper.
+    threading.Thread(target=engine.start, daemon=True).start()
+    serve(engine)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
