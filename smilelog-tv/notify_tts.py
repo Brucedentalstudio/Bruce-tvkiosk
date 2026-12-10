@@ -207,6 +207,49 @@ def strip_case_codes(text, params=None):
     return text.strip()
 
 
+# Ký hiệu trang trí trong bình luận, lý do, tên bị che ("**gấp**", "Ng*** V**", "### Ghi chú"): giọng đọc
+# đọc "*" thành "nhân", nên bỏ đi.
+SYMBOLS = re.compile(r"[*#~`_|=^\\•●▪■□◆◇►▶★☆✓✔✗✘]+")
+# Thông báo danh sách của máy chủ ("• KH087.26126.B1 · Lê Văn A · BS Hằng · v2 · 52h57m"): giọng đọc đọc
+# dấu "·" là "nhân" (dấu nhân trong toán), "52h57m" và "v2" thành chữ cái rời. Đổi sang lời nói.
+SPOKEN = (
+    (r"\s*·\s*", ", "),                                              # "·" phân cách -> dấu phẩy
+    (r"(?<![\w.])(\d{1,4})h(\d{1,2})m(?!\w)",
+     lambda m: f"{int(m.group(1))} giờ {int(m.group(2))} phút"),     # 52h57m, 36h09m
+    (r"(?<![\w.])(\d{1,4})h(?!\w)", r"\1 giờ"),                     # 9h
+    (r"(?<![\w.])v(\d{1,3})(?![\w.])", r"bản \1"),                  # v2 -> bản 2
+    (r"(?<![\w.])BS(?=\s+[^\W\d_])", "bác sĩ"),                       # BS Hằng -> bác sĩ Hằng
+)
+TIDY_SPOKEN = (
+    (r"\(\s*\)", ""),
+    (r",(?:\s*,)+", ","),
+    (r"(^|[.!?:])\s*,", r"\1"),
+    (r"\s*,\s*(?=[.!?:]|$)", ""),
+    (r"\s+(?=[.:;!?)])", ""),
+    (r"\(\s+", "("),
+    (r"\.(?:\s*\.)+", "."),
+    (r"\s{2,}", " "),
+)
+
+
+def strip_symbols(text):
+    """Câu hiện trên màn hình -> câu dễ đọc: bỏ ký hiệu, mỗi dòng một câu, "·" thành dấu phẩy. Popup không đổi."""
+    raw = text
+    lines = [SYMBOLS.sub(" ", line).strip() for line in text.splitlines()]
+    lines = [line for line in lines if line.strip(" ·,")]
+    # Mỗi dòng của danh sách thành một câu, để giọng đọc ngắt nghỉ.
+    text = " ".join(line if i == len(lines) - 1 or line[-1] in ".!?:;," else line + "."
+                    for i, line in enumerate(lines))
+    original = text
+    for pattern, replacement in SPOKEN:
+        text = re.sub(pattern, replacement, text)
+    if text == original and "\n" not in raw and not SYMBOLS.search(raw):
+        return raw  # không có gì để đổi: giữ nguyên, kể cả dấu ngắt nghỉ cố ý như ",Gi,cô,ni,a,"
+    for pattern, replacement in TIDY_SPOKEN:
+        text = re.sub(pattern, replacement, text)
+    return text.strip()
+
+
 def speech_text(item, engine="piper"):
     """Một thông báo -> câu cần đọc. item: dict id/title/message/severity/titleKey/messageKey/params."""
     severity = SEVERITY_NAMES.get(item.get("severity"), "Info")
@@ -215,7 +258,7 @@ def speech_text(item, engine="piper"):
     title = resolve(item.get("titleKey"), params, engine) or item.get("title") or ""
     message = resolve(item.get("messageKey"), params, engine) or item.get("message") or ""
     text = template.replace("{Title}", str(title)).replace("{Message}", str(message))
-    text = strip_case_codes(text, params)
+    text = strip_symbols(strip_case_codes(text, params))
     return normalize(text) if engine == "vieneu" else text
 
 
@@ -341,7 +384,8 @@ def speak(what, opts):
         if isinstance(what, dict):
             text = speech_text(what, engine)
         else:
-            text = normalize(what) if engine == "vieneu" else what
+            text = strip_symbols(what)
+            text = normalize(text) if engine == "vieneu" else text
         if engine == "vieneu":
             status = vieneu_status()
             deadline = time.monotonic() + opts.get("wait", VIENEU_WAIT_SEC)

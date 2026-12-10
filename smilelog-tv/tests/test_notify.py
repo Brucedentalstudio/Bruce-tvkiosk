@@ -242,6 +242,36 @@ class Speech(unittest.TestCase):
         raw = {"severity": 1, "title": "Đã giao", "message": "Ca C-77 đã giao.", "params": {"orderCode": "C-77"}}
         self.assertEqual(notify_tts.speech_text(raw), "Thông báo: Đã giao. Ca đã giao.")
 
+    def test_decor_symbols_are_not_read_as_nhan(self):
+        for raw, spoken in (
+            ("An đã bình luận: ***", "An đã bình luận:"),
+            ("sửa **gấp** nhé", "sửa gấp nhé"),
+            ("Ca của Ng*** V** A* đã giao.", "Ca của Ng V A đã giao."),
+            ("### Ghi chú: làm lại (***)", "Ghi chú: làm lại"),
+            ("Kích thước 2x3, 2 × 3. Thiết kế còn 2 giờ.", "Kích thước 2x3, 2 × 3. Thiết kế còn 2 giờ."),
+        ):
+            self.assertEqual(notify_tts.strip_symbols(raw), spoken, raw)
+        item = {"severity": 1, "titleKey": "notifications.messages.orderCommentAdded.title",
+                "messageKey": "notifications.messages.orderCommentAdded.message",
+                "params": {"userName": "An", "orderNumber": "KH999.26001", "preview": "*** gấp ***"}}
+        for engine in ("piper", "vieneu"):
+            self.assertNotIn("*", notify_tts.speech_text(item, engine), engine)
+
+    def test_list_notification_reads_without_nhan(self):
+        # Thông báo "7 ca đang chờ bác sĩ duyệt thiết kế" ngày 10/12/2026: "·" bị đọc thành "nhân".
+        msg = "\n".join([
+            "• KH087.26126.B1 · Lê Văn A · BS Hằng · v2 · 52h57m",
+            "• KH339.26019.A · Đỗ Thị B · BS Hoa · v1 · 9h11m",
+            "• KH241.26678.F · Trần C · BS Hoa · v1 · 36h09m",
+        ])
+        item = {"severity": 2, "title": "7 ca đang chờ bác sĩ duyệt thiết kế", "message": msg}
+        expected = ("Cảnh báo: 7 ca đang chờ bác sĩ duyệt thiết kế. Lê Văn A, bác sĩ Hằng, bản 2, 52 giờ 57 phút. "
+                    "Đỗ Thị B, bác sĩ Hoa, bản 1, 9 giờ 11 phút. Trần C, bác sĩ Hoa, bản 1, 36 giờ 9 phút. "
+                    "Vui lòng kiểm tra.")
+        self.assertEqual(notify_tts.speech_text(item, "piper"), expected)
+        self.assertEqual(notify_tts.speech_text(item, "vieneu"), expected)
+        self.assertEqual(notify_tts.strip_symbols("Phôi ZR-98 v2.1, BS999 còn 3.5m"), "Phôi ZR-98 v2.1, BS999 còn 3.5m")
+
     def test_split_sentences_keeps_short_lead_with_next(self):
         self.assertEqual(notify_tts.split_sentences(
             "Cảnh báo: lỗi. Máy phay số 2 dừng giữa chừng khi đang phay. Vui lòng kiểm tra."),
