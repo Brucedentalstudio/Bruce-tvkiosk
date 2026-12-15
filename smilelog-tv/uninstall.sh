@@ -21,14 +21,14 @@ rm -rf /var/cache/smilelog-tv/media
 rm -f /etc/udev/rules.d/99-smilelog-tv-usb.rules /usr/local/share/applications/smilelog-tv-*.desktop
 rm -f /etc/chromium/policies/managed/smilelog-tv.json /etc/chromium-browser/policies/managed/smilelog-tv.json
 udevadm control --reload 2>/dev/null || true
-if [ -f /etc/dconf/db/local.d/00-smilelog-tv ]; then
-  rm -f /etc/dconf/db/local.d/00-smilelog-tv
+if [ -f /etc/dconf/db/local.d/00-smilelog-tv ] || [ -f /etc/dconf/db/local.d/01-smilelog-tv-dock ]; then
+  rm -f /etc/dconf/db/local.d/00-smilelog-tv /etc/dconf/db/local.d/01-smilelog-tv-dock
   dconf update 2>/dev/null || true
 fi
-# Trả lại màn đăng nhập Ubuntu như trước khi cài.
-if [ -f /etc/gdm3/custom.conf.smilelog-tv.bak ]; then
-  mv /etc/gdm3/custom.conf.smilelog-tv.bak /etc/gdm3/custom.conf
-fi
+# Trả lại màn đăng nhập như trước khi cài (Ubuntu: custom.conf, Debian: daemon.conf).
+for f in /etc/gdm3/custom.conf /etc/gdm3/daemon.conf; do
+  if [ -f "$f.smilelog-tv.bak" ]; then mv "$f.smilelog-tv.bak" "$f"; fi
+done
 for dm in gdm3.service gdm.service; do
   if systemctl cat "$dm" >/dev/null 2>&1; then systemctl enable "$dm" 2>/dev/null || true; break; fi
 done
