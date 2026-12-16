@@ -168,17 +168,27 @@ ACTION=="add", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesys
 ACTION=="remove", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN{program}+="/usr/bin/systemd-mount --umount \$devnode"
 EOF
 udevadm control --reload || true
+# Tắt Encrypted ClientHello (ECH). DNS của smilelog.vn còn bản ghi HTTPS của Cloudflare có ECH
+# trong khi bản ghi A trỏ thẳng về máy chủ: Chromium lúc có lúc không gửi tên cloudflare-ech.com tới
+# máy chủ, máy chủ từ chối (ERR_SSL_UNRECOGNIZED_NAME_ALERT) và TV không đăng nhập được.
 for d in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
   install -d "$d"
-  jq -n '{PromptForDownloadLocation: true, DownloadDirectory: "/media/usb"}' >"$d/smilelog-tv.json"
+  jq -n '{PromptForDownloadLocation: true, DownloadDirectory: "/media/usb", EncryptedClientHelloEnabled: false}' >"$d/smilelog-tv.json"
 done
 
 if [ "${ENABLE_TRAINING:-no}" = yes ]; then
-  echo "==> Chế độ Đào tạo (giao diện Ubuntu, LibreOffice)"
+  echo "==> Chế độ Đào tạo (giao diện GNOME, LibreOffice)"
   TU=${TRAINING_USER:-daotao}
   # shellcheck source=/dev/null
   . /etc/os-release
-  if [ "${ID:-}" = ubuntu ]; then DESKTOP_PKGS=(ubuntu-desktop-minimal); else DESKTOP_PKGS=(gnome-core gdm3); fi
+  # Ubuntu và bản dựa trên Ubuntu (Linux Mint...): ID hoặc ID_LIKE có ubuntu.
+  case " ${ID:-} ${ID_LIKE:-} " in *" ubuntu "*) IS_UBUNTU=yes ;; *) IS_UBUNTU=no ;; esac
+  # Debian, Raspberry Pi OS: GNOME gốc không có thanh biểu tượng bên trái, cài thêm Dash to Dock cho giống Ubuntu.
+  if [ "$IS_UBUNTU" = yes ]; then
+    DESKTOP_PKGS=(ubuntu-desktop-minimal)
+  else
+    DESKTOP_PKGS=(gnome-core gdm3 gnome-shell-extension-dashtodock)
+  fi
   # RustDesk điều khiển không cần người ngồi máy chỉ chạy được trên X11: cài Xorg cho giao diện Đào tạo.
   [ "${ENABLE_RUSTDESK:-yes}" = yes ] && DESKTOP_PKGS+=(xserver-xorg)
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${DESKTOP_PKGS[@]}" dconf-cli \
@@ -187,12 +197,17 @@ if [ "${ENABLE_TRAINING:-no}" = yes ]; then
   # Tài khoản riêng, không mật khẩu, không quyền quản trị; GDM tự đăng nhập vào đây.
   id "$TU" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --comment "Dao tao" "$TU"
   passwd -d "$TU" >/dev/null
-  GDMCONF=/etc/gdm3/custom.conf
+  # GDM của Ubuntu đọc custom.conf, GDM của Debian (và Raspberry Pi OS) đọc daemon.conf.
+  if [ "$IS_UBUNTU" = yes ]; then GDMCONF=/etc/gdm3/custom.conf; else GDMCONF=/etc/gdm3/daemon.conf; fi
   [ -f "$GDMCONF" ] && [ ! -f "$GDMCONF.smilelog-tv.bak" ] && cp "$GDMCONF" "$GDMCONF.smilelog-tv.bak"
   install -d /etc/gdm3
   # Có RustDesk thì giao diện Đào tạo chạy X11 (WaylandEnable=false) để RustDesk xem và điều khiển được.
   if [ "${ENABLE_RUSTDESK:-yes}" = yes ]; then WAYLAND=false; else WAYLAND=true; fi
   printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=%s\nWaylandEnable=%s\n\n[security]\n\n[xdmcp]\n\n[chooser]\n\n[debug]\n' "$TU" "$WAYLAND" >"$GDMCONF"
+  # Không hiện trình hướng dẫn "Chào mừng" của GNOME lần đầu đăng nhập.
+  # Chạy bằng chính tài khoản đó (không chạy bằng root): người ngồi máy sửa được thư mục nhà của nó.
+  runuser -u "$TU" -- sh -c 'mkdir -p "$HOME/.config" && touch "$HOME/.config/gnome-initial-setup-done"' ||
+    echo "Không tắt được trình hướng dẫn Chào mừng của GNOME (bỏ qua)"
   # Biểu tượng trên thanh bên trái: Microsoft 365, Google Drive, LibreOffice, File, hai nút quay về.
   APPS=/usr/local/share/applications
   install -d "$APPS"
@@ -223,6 +238,20 @@ idle-delay=uint32 0
 [org/gnome/settings-daemon/plugins/power]
 sleep-inactive-ac-type='nothing'
 EOF
+  if [ "$IS_UBUNTU" = yes ]; then
+    rm -f /etc/dconf/db/local.d/01-smilelog-tv-dock
+  else
+    # Thanh biểu tượng luôn hiện bên trái như Ubuntu (Dash to Dock).
+    cat >/etc/dconf/db/local.d/01-smilelog-tv-dock <<'EOF'
+[org/gnome/shell]
+enabled-extensions=['dash-to-dock@micxgx.gmail.com']
+
+[org/gnome/shell/extensions/dash-to-dock]
+dock-position='LEFT'
+dock-fixed=true
+extend-height=true
+EOF
+  fi
   dconf update
 fi
 
