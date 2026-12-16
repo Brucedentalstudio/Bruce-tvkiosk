@@ -168,9 +168,12 @@ ACTION=="add", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesys
 ACTION=="remove", SUBSYSTEMS=="usb", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN{program}+="/usr/bin/systemd-mount --umount \$devnode"
 EOF
 udevadm control --reload || true
+# Tắt Encrypted ClientHello (ECH). DNS của smilelog.vn còn bản ghi HTTPS của Cloudflare có ECH
+# trong khi bản ghi A trỏ thẳng về máy chủ: Chromium lúc có lúc không gửi tên cloudflare-ech.com tới
+# máy chủ, máy chủ từ chối (ERR_SSL_UNRECOGNIZED_NAME_ALERT) và TV không đăng nhập được.
 for d in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
   install -d "$d"
-  jq -n '{PromptForDownloadLocation: true, DownloadDirectory: "/media/usb"}' >"$d/smilelog-tv.json"
+  jq -n '{PromptForDownloadLocation: true, DownloadDirectory: "/media/usb", EncryptedClientHelloEnabled: false}' >"$d/smilelog-tv.json"
 done
 
 if [ "${ENABLE_TRAINING:-no}" = yes ]; then

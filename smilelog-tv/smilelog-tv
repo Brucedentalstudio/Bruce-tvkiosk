@@ -143,18 +143,57 @@ available_modes() {
 # MODE=media mà Trình chiếu đã tắt (ENABLE_MEDIA="no" hoặc mất máy chủ): chạy tạm màn chính Kho việc, không lỗi.
 if [ "$MODE" = media ] && ! media_available; then MODE=full; fi
 
+# GDM chỉ tự chạy lúc khởi động qua liên kết display-manager.service (graphical.target cần nó).
+# gdm.service của Debian không có mục [Install], nên "systemctl enable gdm3" không tạo lại liên kết
+# mà lần "systemctl disable gdm3" khi về kiosk đã xoá. Thiếu liên kết thì chế độ Đào tạo chạy được
+# đến lần khởi động lại (03:30 mỗi đêm), sau đó TV đen: kiosk đã tắt mà GDM cũng không lên.
+DM_LINK=${SMILELOG_TV_DM_LINK:-/etc/systemd/system/display-manager.service}
+dm_unit_path() {
+  local p
+  p=$(systemctl show -p FragmentPath --value "$1" 2>/dev/null) || p=""
+  # systemd 252 trở về trước (Debian 12, Pi OS bookworm, Ubuntu 22.04) trả /lib/... chưa đi qua /lib -> usr/lib:
+  # đổi ra đường thật để so được với readlink -f của liên kết.
+  [ -n "$p" ] && [ -e "$p" ] && readlink -f "$p"
+}
+# Liên kết khởi động đang trỏ đúng GDM chưa.
+dm_boot_ok() {
+  local p
+  p=$(dm_unit_path "$1") || return 1
+  [ "$(readlink -f "$DM_LINK" 2>/dev/null)" = "$p" ]
+}
+dm_boot_link() {
+  local p
+  systemctl enable "$1" 2>/dev/null || true
+  p=$(dm_unit_path "$1") || { log "Không tìm thấy file của $1: không đặt được display-manager.service"; return 0; }
+  if ! dm_boot_ok "$1"; then
+    ln -sfn "$p" "$DM_LINK"
+    systemctl daemon-reload
+    log "Đặt $DM_LINK -> $p để giao diện Đào tạo tự chạy khi khởi động"
+  fi
+}
+# Về kiosk: bỏ liên kết nếu nó còn trỏ tới GDM, để màn đăng nhập không giành tty1 sau khi khởi động lại.
+dm_boot_unlink() {
+  if [ -L "$DM_LINK" ] && dm_boot_ok "$1"; then
+    rm -f "$DM_LINK"
+    systemctl daemon-reload
+  fi
+}
+
 # Bật đúng thứ cần cho chế độ hiện tại, tắt thứ kia. Trạng thái enable giữ qua lần khởi động lại.
 apply_mode() {
   local dm=""
   dm=$(dm_unit) || dm=""
   if [ "$MODE" = training ]; then
     systemctl disable --now smilelog-tv.service
-    systemctl enable "$dm"
+    dm_boot_link "$dm"
     systemctl start "$dm"
     log "Đã chuyển sang Đào tạo (giao diện Ubuntu)"
   else
     # Màn hình đăng nhập Ubuntu và kiosk cùng giành tty1: kiosk chạy thì tắt màn đăng nhập.
-    if [ -n "$dm" ]; then systemctl disable --now "$dm" 2>/dev/null || true; fi
+    if [ -n "$dm" ]; then
+      systemctl disable --now "$dm" 2>/dev/null || true
+      dm_boot_unlink "$dm"
+    fi
     systemctl enable smilelog-tv.service
     restart_browser "chế độ $MODE"
   fi
@@ -647,6 +686,8 @@ cmd_doctor() {
 
   if [ "$MODE" = training ]; then
     systemctl is-active --quiet "$(dm_unit)" && report OK "Giao diện Đào tạo đang chạy" || report LỖI "Giao diện Đào tạo chưa chạy"
+    dm_boot_ok "$(dm_unit)" ||
+      report LỖI "Thiếu $DM_LINK: khởi động lại thì TV đen. Chạy: sudo smilelog-tv mode training"
   else
     systemctl is-active --quiet smilelog-tv.service && report OK "Kiosk đang chạy" || report LỖI "Kiosk không chạy"
     dm=$(dm_unit) && systemctl is-enabled --quiet "$dm" &&
