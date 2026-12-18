@@ -537,7 +537,7 @@ fi
 
 # Bật kiosk hoặc giao diện Đào tạo theo MODE; tắt màn đăng nhập Ubuntu khi chạy kiosk để hai bên
 # không giành màn hình.
-/usr/local/bin/smilelog-tv apply
+SMILELOG_TV_RESTART=1 /usr/local/bin/smilelog-tv apply
 
 # Cuối cùng mới cài giọng đọc, để apt của phần trên không tranh khoá. Chạy nền: VieNeu tải 1 đến 2 GB.
 if [ "${NOTIFY_ENABLED:-no}" = yes ] || [ "${NOTIFY_BLUETOOTH:-no}" = yes ] || [ -e "$UNITS/smilelog-tv-tts.service" ]; then

@@ -184,6 +184,26 @@ class Music(unittest.TestCase):
         self.assertEqual(self.target_file(), "NEWTAB0000000000000000000000000")
         self.assertEqual(self.read("calls"), ["close/" + KHO])
 
+    def test_watchdog_replaces_blocked_music_page(self):
+        blocked = "chrome-extension://%s/music.html" % EXT_ID
+        # Trang bị chặn: tiêu đề là địa chỉ. Lần đầu chờ (có thể đang tải), lần hai mở trang mới, đóng tab bị chặn,
+        # kể cả khi tab đó đã được ghi là tab nhạc.
+        self.pages({"id": MUSIC, "type": "page", "url": blocked, "title": blocked})
+        self.register(MUSIC)
+        self.bash("cmd_watchdog", mode="music")
+        self.assertEqual(self.read("opened"), [])
+        self.bash("cmd_watchdog", mode="music")
+        self.assertEqual(self.read("opened"), [blocked])
+        self.assertEqual(self.read("calls"), ["close/" + MUSIC])
+        self.assertEqual(self.target_file(), "NEWTAB0000000000000000000000000")
+
+    def test_watchdog_keeps_loaded_music_page(self):
+        self.pages({"id": MUSIC, "type": "page", "url": "chrome-extension://%s/music.html" % EXT_ID, "title": "Nghe nhạc"})
+        self.bash("cmd_watchdog; cmd_watchdog", mode="music")
+        self.assertEqual(self.read("opened"), [])
+        self.assertEqual(self.read("calls"), [])
+        self.assertEqual(self.target_file(), MUSIC)
+
     def test_watchdog_ignores_music_tab_and_recovers_without_restart(self):
         self.register(MUSIC)
         # Màn TV ở trang đúng, tab nhạc phía sau: không làm gì.

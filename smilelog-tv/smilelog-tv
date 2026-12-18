@@ -324,7 +324,8 @@ apply_mode() {
     fi
     systemctl enable smilelog-tv.service
     # Có tab Nghe nhạc (hoặc đang sang Nghe nhạc) và trình duyệt đang chạy: chỉ đổi tab, nhạc không tắt.
-    if systemctl is-active --quiet smilelog-tv.service && show_mode_page; then
+    # install.sh đặt SMILELOG_TV_RESTART=1: tiện ích vừa thay, Chromium chỉ nạp lại khi mở lại trình duyệt.
+    if [ -z "${SMILELOG_TV_RESTART:-}" ] && systemctl is-active --quiet smilelog-tv.service && show_mode_page; then
       log "Đã chuyển sang $MODE trong trình duyệt đang chạy"
       return 0
     fi
@@ -461,12 +462,23 @@ cmd_watchdog() {
   if music_available; then
     music=$(music_target "$json")
     if [ "$MODE" = music ]; then
+      local registered=$music title
+      [ -n "$music" ] || music=$(jq -r '[.[] | select(.type == "page")][0].id // empty' <<<"$json")
+      url=$(jq -r --arg id "$music" '[.[] | select(.id == $id)][0].url // ""' <<<"$json")
+      title=$(jq -r --arg id "$music" '[.[] | select(.id == $id)][0].title // ""' <<<"$json")
+      # Trang chọn nhạc bị Chromium chặn ("Blocked by Chromium": mở trước khi tiện ích nạp xong): tiêu đề là địa chỉ
+      # chứ không phải "Nghe nhạc". Hai lần liền (trang có thể đang tải) thì bỏ tab đó, mở trang chọn nhạc mới.
+      if [[ "$url" =~ ^chrome-extension://[a-p]{32}/music\.html ]] && [ "$title" != "Nghe nhạc" ]; then
+        if [ "$(bump fail-music-page)" -ge 2 ]; then
+          rm -f "$MUSIC_TARGET_FILE"
+          recover_page "Nghe nhạc: trang chọn nhạc bị chặn"
+        fi
+        return 0
+      fi
       rm -f "$STATE"/fail-*
-      [ -z "$music" ] || return 0
+      [ -z "$registered" ] || return 0
       # Trình duyệt vừa mở thẳng vào Nghe nhạc: trang đang hiện là tab nhạc (người dùng có thể đã bấm sang trang khác).
       # Trang lỗi hoặc trống thì mở trang chọn nhạc ở tab mới (địa chỉ tiện ích lấy từ trình duyệt đang chạy).
-      music=$(jq -r '[.[] | select(.type == "page")][0].id // empty' <<<"$json")
-      url=$(jq -r '[.[] | select(.type == "page")][0].url // ""' <<<"$json")
       case "$url" in
         chrome-error://* | about:blank | "") recover_page "Nghe nhạc: trang lỗi hoặc trống: ${url:-<không có trang>}" ;;
         *) if valid_target "$music"; then echo "$music" >"$MUSIC_TARGET_FILE"; fi ;;

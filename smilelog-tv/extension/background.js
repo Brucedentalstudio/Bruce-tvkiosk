@@ -37,14 +37,20 @@ chrome.tabs.onRemoved.addListener(async (id) => {
 // Trình duyệt mở thẳng vào Nghe nhạc: smilelog-tv mở about:blank (trang tiện ích ở dòng lệnh bị Chromium chặn vì
 // tiện ích chưa nạp xong). Service worker chạy lên thì đưa tab đó sang music.html. Trang music.html bị chặn còn sót
 // (bản cũ, hoặc mở trước khi tiện ích nạp xong) thì mở lại. Chỉ làm khi chế độ là music và chưa có tab nhạc.
+// Lúc trình duyệt vừa mở, tab hoặc dịch vụ điều khiển có thể chưa có: thử lại mỗi giây trong 15 giây.
 async function openMusicAtStart() {
-  if ((await musicTab()) !== undefined) return;
-  const r = await call('mode', 'GET').catch(() => ({}));
-  if (r.mode !== 'music') return;
-  const tabs = await chrome.tabs.query({});
-  const blank = tabs.find((t) => ['about:blank', ''].includes(t.url || t.pendingUrl || '') ||
-    ((t.url || '').startsWith(MUSIC_PAGE) && t.title !== 'Nghe nhạc' && t.status === 'complete'));
-  if (blank) chrome.tabs.update(blank.id, { url: MUSIC_PAGE, active: true }).catch(() => {});
+  for (let i = 0; i < 15; i++, await sleep(1000)) {
+    if ((await musicTab()) !== undefined) return;
+    const r = await call('mode', 'GET').catch(() => ({}));
+    if (r.mode && r.mode !== 'music') return;
+    if (r.mode !== 'music') continue;
+    const tabs = await chrome.tabs.query({});
+    const blank = tabs.find((t) => ['about:blank', ''].includes(t.url || t.pendingUrl || '') ||
+      ((t.url || '').startsWith(MUSIC_PAGE) && t.title !== 'Nghe nhạc' && t.status === 'complete'));
+    if (!blank) continue;
+    await chrome.tabs.update(blank.id, { url: MUSIC_PAGE, active: true });
+    return;
+  }
 }
 openMusicAtStart().catch(() => {});
 
