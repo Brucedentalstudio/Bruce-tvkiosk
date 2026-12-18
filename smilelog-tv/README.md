@@ -3,7 +3,7 @@
 Biến một máy tính nhỏ cắm vào cổng HDMI của TV thành màn hình kiosk chạy Smilelog. Bật điện là
 tự vào Smilelog, mất điện hay trình duyệt treo thì tự hồi phục.
 
-## Bốn chế độ
+## Các chế độ
 
 | | `tv` | `full` (mặc định, màn chính Kho việc) | `training` (Đào tạo) | `media` (Trình chiếu) |
 |---|---|---|---|---|
@@ -68,6 +68,32 @@ Cài một lần trên Google, rồi mỗi TV chỉ cần khoá và ID thư mụ
 - Kiểm trên máy thật (chưa kiểm chứng): remote rclone dựng bằng biến môi trường, thư mục chỉ chia sẻ cho service
   account (Người xem) liệt kê được không cần `--drive-shared-with-me`, và rclone không báo lỗi khi thiếu file cấu hình.
 
+### Chế độ Nghe nhạc
+
+Bật: đặt `ENABLE_MUSIC="yes"` trong `/etc/smilelog-tv.conf` (máy đã có bản mới thì không cần cài thêm gì). Nút ⇄
+có thêm **"Chuyển sang Nghe nhạc"**, vòng Ctrl+Alt+M có thêm Nghe nhạc, hoặc `sudo smilelog-tv mode music`.
+
+- Màn Nghe nhạc mở trang chọn nhạc: YouTube, YouTube Music, Zing MP3, NhacCuaTui, Spotify, SoundCloud, ô tìm bài
+  (tìm trên YouTube) hoặc gõ địa chỉ trang. Trên trang nhạc có nút **♫ Trang nhạc** (về trang chọn) và **← Quay lại**
+  cạnh nút ⇄.
+- Bật bài rồi chuyển sang **Kho việc, Màn TV, Trình chiếu**: nhạc vẫn phát ở nền. Quay lại Nghe nhạc là thấy đúng
+  trang đang phát.
+- Nhạc **dừng** khi: chuyển sang **Đào tạo**, bấm **"Mở lại trình duyệt"** (Ctrl+Alt+R), trình duyệt treo phải mở lại,
+  khởi động lại máy (`REBOOT_AT`), lượt cập nhật hằng ngày (`AUTO_UPDATE_AT`).
+- Trên các màn khác, lúc nhạc đang phát có **thẻ nhạc nền** ở góc dưới bên phải: tên bài, mờ đi khi không dùng.
+  Bấm vào thẻ để **Tắt tiếng/Bật tiếng**, **Mở màn Nghe nhạc**, hoặc **Tắt nhạc** (bấm hai lần, đóng hẳn trang nhạc).
+  Nhạc ngừng (tạm dừng, hết bài) 10 giây thì thẻ tự ẩn. Thẻ nằm dưới màn chờ và lớp làm tối ban đêm, mỗi phút dời
+  vài điểm ảnh để không lưu ảnh. Không hiện trên màn chờ ngoài giờ (`screensaver.html`).
+- Có tab nhạc thì đổi giữa các màn trình duyệt không mở lại trình duyệt nữa (chỉ đổi tab, nhanh hơn). Các tab mở
+  thêm (ví dụ "Xem 3D") đóng khi đổi màn.
+- Đang có tab nhạc thì lượt kiểm tra bản mới (`AUTO_UPDATE_CHECK_MIN`) bỏ qua, để không cắt nhạc giữa chừng.
+- Lúc máy đọc thông báo, tab nhạc tạm tắt tiếng rồi tự bật lại. Nếu nhạc đang giữ cổng HDMI, giọng đọc đi qua
+  PipeWire của trình duyệt, ra cùng loa với nhạc.
+- Nhạc phát qua PipeWire của trình duyệt. PipeWire tự chọn cổng Analog (jack 3.5mm), nên khi `NOTIFY_AUDIO_DEVICE` là
+  cổng HDMI (ví dụ `plughw:CARD=PCH,DEV=3`), watchdog chuyển card sang cấu hình HDMI đó trong vòng 1 phút (và chuyển
+  lại nếu tắt/bật TV làm PipeWire đổi). Loa cắm jack thì đặt `BROWSER_AUDIO="system"`. Nhạc chưa ra loa Bluetooth.
+  Không nghe thấy trên TV thì gửi kết quả `sudo -u smilelog-tv XDG_RUNTIME_DIR=/run/user/$(id -u smilelog-tv) wpctl status` cho người hỗ trợ.
+
 Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau dấu `#` trên thanh địa chỉ) vào
 `APP_PATHS` trong `/etc/smilelog-tv.conf`, ví dụ `APP_PATHS="/orders /kho-viec /today/mine"`.
 
@@ -75,10 +101,10 @@ Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau 
 
 | Cách | Thao tác |
 |---|---|
-| **Nút nổi** ⇄ góc dưới bên trái | Bấm ⇄ để mở bảng, bấm **"Chuyển sang …"** (một nút cho mỗi chế độ khác) để xác nhận. Bảng có thêm **"Mở lại trình duyệt"**, tự đóng sau 8 giây |
-| **Phím tắt** (cắm bàn phím USB hoặc không dây) | **Ctrl+Alt+M** đổi vòng Màn TV → Ca & Kho việc → Đào tạo → Trình chiếu → Màn TV (bỏ qua chế độ chưa bật); **Ctrl+Alt+R** mở lại trình duyệt. Dùng được cả trong chế độ Đào tạo |
+| **Nút nổi** ⇄ góc dưới bên trái | Bấm ⇄ để mở bảng, bấm **"Chuyển sang …"** (một nút cho mỗi chế độ khác) để xác nhận. Bảng có thêm **"Cài đặt"** và **"Mở lại trình duyệt"**, tự đóng sau 8 giây |
+| **Phím tắt** (cắm bàn phím USB hoặc không dây) | **Ctrl+Alt+M** đổi vòng Màn TV → Ca & Kho việc → Đào tạo → Trình chiếu → Nghe nhạc → Màn TV (bỏ qua chế độ chưa bật); **Ctrl+Alt+R** mở lại trình duyệt. Dùng được cả trong chế độ Đào tạo |
 | **Biểu tượng** trong chế độ Đào tạo | **Quay về Ca & Kho việc**, **Quay về Màn TV** trên thanh bên trái |
-| **SSH** | `sudo smilelog-tv mode tv`, `mode full`, `mode training`, `mode media`, `mode toggle`, hoặc `mode` để xem chế độ hiện tại |
+| **SSH** | `sudo smilelog-tv mode tv`, `mode full`, `mode training`, `mode media`, `mode music`, `mode toggle`, hoặc `mode` để xem chế độ hiện tại |
 
 - Màn hình tải lại trong vài giây sau khi đổi. Bấm lặp trong 5 giây đó bị bỏ qua, nên không đổi
   nhầm hai lần.
@@ -88,6 +114,49 @@ Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau 
   Phím tắt vẫn dùng được.
 - Nút và phím tắt gọi dịch vụ `smilelog-tv-control` chỉ nghe trong máy (`127.0.0.1:9333`) và cần
   mã khoá trong `/etc/smilelog-tv.token`, nên trang web khác mở trên máy không đổi được chế độ.
+
+## Trang Cài đặt trên TV
+
+Bấm ⇄ rồi **"Cài đặt"**. Chỉnh xong bấm **Lưu**, máy ghi vào `/etc/smilelog-tv.conf` và áp dụng trong 1 phút. Bỏ đó 3 phút thì trang tự đóng.
+
+| Mục | Chỉnh được |
+|---|---|
+| Âm thanh | Cổng phát tiếng, công tắc tiếng cổng HDMI, loa Bluetooth, độ to giọng đọc, phát câu thử |
+| Đọc thông báo | Bật/tắt, mức đọc (tất cả, cảnh báo trở lên, chỉ khẩn cấp), giờ yên lặng, nhịp kiểm tra, thời gian popup |
+| Giọng đọc | Tự động, VieNeu hoặc Piper; model và giọng VieNeu; nghe thử |
+| Màn hình | Chế độ, màn chờ chống lưu ảnh, làm tối ban đêm, Kho việc tự xoay bước |
+| Máy | Bản đang chạy, mở lại trình duyệt, cập nhật ngay, khởi động lại, mã PIN |
+
+- Đặt mã PIN (4 đến 8 số) để người đi ngang không đổi được. Quên mã: `sudo smilelog-tv pin reset`. Mã PIN chỉ khoá trang Cài đặt; nút đổi chế độ và phím tắt vẫn dùng như cũ.
+- `SHOW_SWITCH_BUTTON="no"` ẩn nút ⇄ thì cũng không vào được trang này.
+- Công tắc tiếng cổng HDMI hay bị dịch vụ âm thanh của hệ điều hành tắt (mỗi lần có phiên đăng nhập mới, ví dụ SSH). Đang để **Bật** thì máy tự bật lại ngay trước mỗi lần đọc.
+
+### Loa Bluetooth
+
+1. Trang Cài đặt, mục **Âm thanh**: gạt **Loa Bluetooth** sang Bật rồi bấm **Lưu**. Lần đầu máy tải và cài BlueZ cùng BlueALSA (khoảng 1 phút, cần mạng).
+2. Đưa loa vào chế độ ghép đôi, bấm **Tìm loa**, rồi **Ghép đôi** ở dòng tên loa.
+3. Loa vừa ghép được chọn sẵn làm cổng phát: bấm **Lưu**, rồi **Phát câu thử**.
+
+- Loa tắt, hết pin hoặc để xa thì máy **tự đọc ra HDMI**, không mất thông báo. Có loa lại thì tự dùng lại loa (thử nối lại cách nhau ít nhất 1 phút).
+- Máy cần có Bluetooth (mini PC có card Wi-Fi/Bluetooth, hoặc USB Bluetooth). Không có thì mục này không hiện.
+- Loa cần nhập mã PIN khi ghép đôi thì không ghép được trên trang này.
+- Máy không hiện ra cho thiết bị khác tìm, và không nhận nhạc từ điện thoại.
+- Đặt mã PIN trang Cài đặt nếu không muốn người đi ngang ghép loa khác.
+- Nhật ký: `sudo journalctl -u bluetooth -u bluealsa -u smilelog-tv-control -n 40`.
+
+### Đọc thông báo và giọng đọc
+
+Quy tắc đọc: **không đọc mã số ca** (dạng `KH999.26001.A`), kể cả khi mã nằm trong bình luận hay lý do; popup trên màn hình giữ nguyên.
+
+Hai giọng đọc, đều chạy ngay trên máy:
+
+| Giọng | Đặc điểm |
+|---|---|
+| **Piper** | Nhẹ (khoảng 250 MB RAM), đọc nhanh, tiếng Anh kém |
+| **VieNeu Nano** (mặc định) | 24 kHz, khoảng 0,6 GB RAM, tạo tiếng trong chừng nửa thời gian đọc |
+| **VieNeu Turbo** | 48 kHz, hay hơn, khoảng 2,1 GB RAM, trên i3-7100T tạo chậm hơn lúc đọc một chút |
+
+(Đo trên mini PC i3-7100T.) VieNeu cần máy từ 4 GB RAM và khoảng 4 GB ổ trống; lần đầu tải 1 đến 2 GB, cài ở nền bằng `smilelog-tv-voices` (xem: `journalctl -u smilelog-tv-voices -f`). Trong lúc cài hoặc nạp model, chế độ **Tự động** đọc bằng Piper. VieNeu chạy trong dịch vụ `smilelog-tv-tts` bằng tài khoản riêng không có quyền mạng. Trên Raspberry Pi chỉ cài khi đặt `NOTIFY_ENGINE="vieneu"`.
 
 ## In phiếu, tải file, tải ảnh lên, tab mới
 
@@ -267,10 +336,12 @@ Lệnh này ghi `MODE="full"` vào `/etc/smilelog-tv.conf` (giữ sau khi khởi
 ```bash
 sudo smilelog-tv status     # trang đang mở, lịch hẹn giờ, 20 dòng log gần nhất
 sudo smilelog-tv restart    # mở lại trình duyệt
-sudo smilelog-tv mode full  # đổi chế độ (tv | full | training | media | toggle)
+sudo smilelog-tv mode full  # đổi chế độ (tv | full | training | media | music | toggle)
 sudo smilelog-tv doctor     # kiểm tra máy, gửi kết quả cho người hỗ trợ
 sudo smilelog-tv update     # cập nhật ngay từ GitHub
 sudo smilelog-tv printer list  # máy in (add TÊN IP | default TÊN | test)
+sudo smilelog-tv pin reset  # quên mã PIN của trang Cài đặt
+sudo smilelog-tv-voices     # cài lại giọng đọc và Bluetooth (khi lần cài trước mất mạng)
 sudo journalctl -u smilelog-tv-control -n 20  # nhật ký phím tắt và nút nổi
 sudo smilelog-tv screen off # tắt TV ngay (screen on để bật)
 sudo ./install.sh           # chạy lại sau khi sửa /etc/smilelog-tv.conf

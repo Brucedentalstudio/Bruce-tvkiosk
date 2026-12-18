@@ -4,7 +4,7 @@
 #   smilelog-tv browser      mở Chromium toàn màn hình (cage hoặc x11-session gọi, không chạy tay)
 #   smilelog-tv x11-session  phiên X11 của kiosk: tắt tiết kiệm màn hình, ẩn chuột, mở Chromium (xinit gọi)
 #   smilelog-tv watchdog     kiểm tra trình duyệt, tự sửa hoặc báo động (timer gọi mỗi phút)
-#   smilelog-tv mode [tv|full|training|media|toggle]  xem hoặc đổi chế độ: Màn TV, Ca & Kho việc, Đào tạo, Trình chiếu
+#   smilelog-tv mode [tv|full|training|media|music|toggle]  xem hoặc đổi chế độ: Màn TV, Ca & Kho việc, Đào tạo, Trình chiếu, Nghe nhạc
 #   smilelog-tv printer [list|add TÊN IP|default TÊN|test]  máy in cho phiếu, QR
 #   smilelog-tv screen on|off  bật/tắt TV qua HDMI-CEC
 #   smilelog-tv status       xem tình trạng và log gần nhất
@@ -16,6 +16,7 @@
 #   smilelog-tv rustdesk [install]  RustDesk: xem ID và mật khẩu để điều khiển từ xa; "install" cài/nâng cấp
 #   smilelog-tv restart      mở lại trình duyệt
 #   smilelog-tv drive-sync   đồng bộ thư mục Google Drive cho Trình chiếu (timer gọi; sudo chạy tay thì kích hoạt dịch vụ)
+#   smilelog-tv pin reset    xoá mã PIN của trang Cài đặt trên TV (khi quên mã)
 set -euo pipefail
 
 CONF=${SMILELOG_TV_CONF:-/etc/smilelog-tv.conf}
@@ -36,6 +37,13 @@ MEDIA_PORT=${MEDIA_PORT:-9334}
 MEDIA_URL="http://127.0.0.1:${MEDIA_PORT}/"
 MEDIA_DIR=${MEDIA_DIR:-/var/lib/smilelog-tv/media}
 MEDIA_BIN=${SMILELOG_TV_MEDIA_BIN:-/usr/local/bin/smilelog-tv-media}
+# Chế độ Nghe nhạc (music): một tab nhạc trong chính trình duyệt kiosk. Đổi sang màn khác (trừ Đào tạo) chỉ đổi
+# tab, không mở lại trình duyệt, nên nhạc vẫn phát. File này ghi id (DevTools) của tab nhạc.
+MUSIC_TARGET_FILE="$STATE/music-target"
+# Tài khoản chạy kiosk (install.sh: KIOSK_USER): trình duyệt phát tiếng qua PipeWire của tài khoản này.
+KIOSK_USER=${SMILELOG_TV_KIOSK_USER:-smilelog-tv}
+ASOUND=${SMILELOG_TV_ASOUND:-/proc/asound}
+USER_RUN=${SMILELOG_TV_USER_RUN:-/run/user}
 
 log() { logger -t smilelog-tv -- "$*" 2>/dev/null || true; echo "$*" >&2; }
 
@@ -77,6 +85,7 @@ in_work_hours() {
 desired_url() {
   if [ "$MODE" = full ]; then echo "${APP_URL:-https://smilelog.vn/#/kho-viec}"; return; fi
   if [ "$MODE" = media ]; then echo "$MEDIA_URL"; return; fi
+  if [ "$MODE" = music ]; then music_page_url; return; fi
   if in_work_hours; then echo "$TV_URL"; else echo "$SAVER_URL?until=${WORK_START:-}"; fi
 }
 
@@ -112,7 +121,7 @@ restart_browser() {
     return 0
   fi
   log "Mở lại trình duyệt: $*"
-  rm -f "$STATE"/fail-*
+  rm -f "$STATE"/fail-* "$MUSIC_TARGET_FILE"
   systemctl restart smilelog-tv.service
 }
 
@@ -133,15 +142,170 @@ media_available() {
   [ "${ENABLE_MEDIA:-no}" = yes ] && [ -x "$MEDIA_BIN" ]
 }
 
+music_available() {
+  [ "${ENABLE_MUSIC:-no}" = yes ] && [ -f "$EXTENSION/music.html" ]
+}
+
 available_modes() {
   local m="tv full"
   if training_available; then m="$m training"; fi
   if media_available; then m="$m media"; fi
+  if music_available; then m="$m music"; fi
   echo "$m"
 }
 
 # MODE=media mà Trình chiếu đã tắt (ENABLE_MEDIA="no" hoặc mất máy chủ): chạy tạm màn chính Kho việc, không lỗi.
 if [ "$MODE" = media ] && ! media_available; then MODE=full; fi
+if [ "$MODE" = music ] && ! music_available; then MODE=full; fi
+
+# --- Tab Nghe nhạc ---
+# ID của tiện ích nạp bằng --load-extension: SHA-256 của đường dẫn thật, 32 ký tự hex đầu đổi 0-9a-f thành a-p.
+# Trình duyệt đang chạy (có JSON của /json/list) thì lấy luôn từ địa chỉ service worker của tiện ích.
+extension_id() {
+  local id=""
+  [ -z "${1:-}" ] || id=$(jq -r '[.[] | (.url // "") | capture("^chrome-extension://(?<id>[a-p]{32})/background") | .id][0] // empty' <<<"$1" 2>/dev/null) || id=""
+  [ -n "$id" ] || id=$(printf '%s' "$(readlink -f "$EXTENSION")" | sha256sum | cut -c1-32 | tr '0-9a-f' 'a-p')
+  echo "$id"
+}
+music_page_url() { echo "chrome-extension://$(extension_id "${1:-}")/music.html"; }
+
+valid_target() { [[ "${1:-}" =~ ^[A-Za-z0-9]{8,64}$ ]]; }
+
+# Tab Nghe nhạc còn mở: id đã ghi trong MUSIC_TARGET_FILE và còn trong JSON danh sách trang. Không có thì in rỗng.
+music_target() {
+  local id
+  id=$(cat "$MUSIC_TARGET_FILE" 2>/dev/null) || return 0
+  valid_target "$id" || return 0
+  if jq -e --arg id "$id" 'any(.[]; .type == "page" and .id == $id)' <<<"$1" >/dev/null 2>&1; then echo "$id"; fi
+}
+
+# Mở tab mới với URL (PUT /json/new, tab mới hiện lên trước), in id của nó.
+devtools_open() {
+  local id
+  id=$(curl -fsS --max-time 10 -X PUT "$DEVTOOLS/json/new?$(jq -rn --arg u "$1" '$u | @uri')" 2>/dev/null | jq -r '.id // empty') || return 1
+  valid_target "$id" || return 1
+  echo "$id"
+}
+
+# Đổi màn ngay trong trình duyệt đang chạy để không tắt nhạc: sang Nghe nhạc thì đưa tab nhạc lên trước (chưa có
+# thì mở); sang màn khác thì mở màn đó ở tab mới, giữ tab nhạc ở sau. Các tab còn lại (màn cũ, tab mở thêm, trang
+# Cài đặt) đóng hết: kiosk không có thanh tab để quay lại chúng. Trả lỗi khi không làm được (trình duyệt không chạy,
+# hoặc sang màn khác mà không có tab nhạc): nơi gọi mở lại trình duyệt như trước.
+show_mode_page() {
+  local json music keep id
+  music_available || return 1
+  json=$(curl -fsS --max-time 5 "$DEVTOOLS/json/list" 2>/dev/null) || return 1
+  music=$(music_target "$json")
+  if [ "$MODE" = music ]; then
+    if [ -n "$music" ]; then
+      curl -fsS --max-time 5 -o /dev/null "$DEVTOOLS/json/activate/$music" 2>/dev/null || return 1
+    else
+      music=$(devtools_open "$(music_page_url "$json")") || return 1
+      mkdir -p "$STATE"
+      echo "$music" >"$MUSIC_TARGET_FILE"
+    fi
+    keep=$music
+  else
+    [ -n "$music" ] || return 1
+    id=$(devtools_open "$(desired_url)") || return 1
+    keep="$music $id"
+  fi
+  for id in $(jq -r '.[] | select(.type == "page") | .id' <<<"$json"); do
+    if valid_target "$id" && [[ " $keep " != *" $id "* ]]; then
+      curl -fsS --max-time 5 -o /dev/null "$DEVTOOLS/json/close/$id" 2>/dev/null || true
+    fi
+  done
+}
+
+# Tiếng của trình duyệt (nhạc, video Trình chiếu) đi qua PipeWire của tài khoản kiosk, và WirePlumber tự chọn cấu hình
+# Analog của card: TV nối HDMI không nghe thấy. NOTIFY_AUDIO_DEVICE là cổng HDMI của card Intel HDA (hw/plughw,
+# DEV=3, 7, 8, 9, 10) thì chuyển card đó sang cấu hình HDMI tương ứng, giữ micro analog nếu cấu hình có.
+# Watchdog gọi mỗi phút: tắt/bật TV làm WirePlumber chọn lại Analog thì phút sau sửa lại.
+# BROWSER_AUDIO="system": để nguyên cấu hình WirePlumber chọn (ví dụ loa cắm jack 3.5mm).
+hdmi_profile() {
+  case "$1" in
+    3) echo hdmi-stereo ;;
+    7) echo hdmi-stereo-extra1 ;;
+    8) echo hdmi-stereo-extra2 ;;
+    9) echo hdmi-stereo-extra3 ;;
+    10) echo hdmi-stereo-extra4 ;;
+    *) return 1 ;;
+  esac
+}
+audio_route() {
+  local card want uid pick id index name cur
+  [ "${BROWSER_AUDIO:-notify}" = notify ] || return 0
+  [[ "${NOTIFY_AUDIO_DEVICE:-}" =~ ^(plug)?hw:(CARD=)?([A-Za-z0-9_]+),(DEV=)?([0-9]+)$ ]] || return 0
+  card=${BASH_REMATCH[3]}
+  want=$(hdmi_profile "${BASH_REMATCH[5]}") || return 0
+  # CARD=PCH -> số card (PipeWire ghi số này trong api.alsa.card)
+  [[ "$card" =~ ^[0-9]+$ ]] || card=$(readlink "$ASOUND/$card" 2>/dev/null | sed -n 's/^card\([0-9]\{1,\}\)$/\1/p')
+  [ -n "$card" ] || return 0
+  uid=$(id -u "$KIOSK_USER" 2>/dev/null) || return 0
+  [ -S "$USER_RUN/$uid/pipewire-0" ] || return 0
+  local as=(runuser -u "$KIOSK_USER" -- env XDG_RUNTIME_DIR="$USER_RUN/$uid")
+  pick=$(timeout 10 "${as[@]}" pw-dump 2>/dev/null | jq -r --arg card "$card" --arg want "output:$want" '
+    [.[] | select(.type == "PipeWire:Interface:Device" and .info.props["media.class"] == "Audio/Device"
+                  and ((.info.props["api.alsa.card"] // .info.props["alsa.card"] // "") | tostring) == $card)][0] // empty
+    | .id as $id | (.info.params.Profile[0].name // "") as $cur
+    | select(($cur == $want or ($cur | startswith($want + "+"))) | not)
+    | [.info.params.EnumProfile[]? | select(.available != "no" and (.name == $want + "+input:analog-stereo" or .name == $want))]
+    | sort_by(-(.name | length)) | .[0] // empty
+    | "\($id) \(.index) \(.name) \($cur)"' 2>/dev/null) || return 0
+  [ -n "$pick" ] || return 0
+  read -r id index name cur <<<"$pick"
+  if timeout 10 "${as[@]}" wpctl set-profile "$id" "$index" >/dev/null 2>&1; then
+    log "Tiếng trình duyệt ra HDMI như giọng đọc (${NOTIFY_AUDIO_DEVICE}): card $card $name (trước: ${cur:-?})"
+  else
+    log "Không chuyển được card $card sang $name"
+  fi
+}
+
+# Watchdog thấy màn sai (trang lạ, đổi giờ làm): có tab nhạc thì mở lại màn đúng mà giữ nhạc, không thì mở lại trình duyệt.
+recover_page() {
+  if show_mode_page; then
+    rm -f "$STATE"/fail-*
+    log "Mở lại màn $MODE, giữ tab Nghe nhạc: $*"
+    return 0
+  fi
+  restart_browser "$@"
+}
+
+# GDM chỉ tự chạy lúc khởi động qua liên kết display-manager.service (graphical.target cần nó).
+# gdm.service của Debian không có mục [Install], nên "systemctl enable gdm3" không tạo lại liên kết
+# mà lần "systemctl disable gdm3" khi về kiosk đã xoá. Thiếu liên kết thì chế độ Đào tạo chạy được
+# đến lần khởi động lại (03:30 mỗi đêm), sau đó TV đen: kiosk đã tắt mà GDM cũng không lên.
+DM_LINK=${SMILELOG_TV_DM_LINK:-/etc/systemd/system/display-manager.service}
+dm_unit_path() {
+  local p
+  p=$(systemctl show -p FragmentPath --value "$1" 2>/dev/null) || p=""
+  # systemd 252 trở về trước (Debian 12, Pi OS bookworm, Ubuntu 22.04) trả /lib/... chưa đi qua /lib -> usr/lib:
+  # đổi ra đường thật để so được với readlink -f của liên kết.
+  [ -n "$p" ] && [ -e "$p" ] && readlink -f "$p"
+}
+# Liên kết khởi động đang trỏ đúng GDM chưa.
+dm_boot_ok() {
+  local p
+  p=$(dm_unit_path "$1") || return 1
+  [ "$(readlink -f "$DM_LINK" 2>/dev/null)" = "$p" ]
+}
+dm_boot_link() {
+  local p
+  systemctl enable "$1" 2>/dev/null || true
+  p=$(dm_unit_path "$1") || { log "Không tìm thấy file của $1: không đặt được display-manager.service"; return 0; }
+  if ! dm_boot_ok "$1"; then
+    ln -sfn "$p" "$DM_LINK"
+    systemctl daemon-reload
+    log "Đặt $DM_LINK -> $p để giao diện Đào tạo tự chạy khi khởi động"
+  fi
+}
+# Về kiosk: bỏ liên kết nếu nó còn trỏ tới GDM, để màn đăng nhập không giành tty1 sau khi khởi động lại.
+dm_boot_unlink() {
+  if [ -L "$DM_LINK" ] && dm_boot_ok "$1"; then
+    rm -f "$DM_LINK"
+    systemctl daemon-reload
+  fi
+}
 
 # Bật đúng thứ cần cho chế độ hiện tại, tắt thứ kia. Trạng thái enable giữ qua lần khởi động lại.
 apply_mode() {
@@ -149,13 +313,22 @@ apply_mode() {
   dm=$(dm_unit) || dm=""
   if [ "$MODE" = training ]; then
     systemctl disable --now smilelog-tv.service
-    systemctl enable "$dm"
+    dm_boot_link "$dm"
     systemctl start "$dm"
     log "Đã chuyển sang Đào tạo (giao diện Ubuntu)"
   else
     # Màn hình đăng nhập Ubuntu và kiosk cùng giành tty1: kiosk chạy thì tắt màn đăng nhập.
-    if [ -n "$dm" ]; then systemctl disable --now "$dm" 2>/dev/null || true; fi
+    if [ -n "$dm" ]; then
+      systemctl disable --now "$dm" 2>/dev/null || true
+      dm_boot_unlink "$dm"
+    fi
     systemctl enable smilelog-tv.service
+    # Có tab Nghe nhạc (hoặc đang sang Nghe nhạc) và trình duyệt đang chạy: chỉ đổi tab, nhạc không tắt.
+    # install.sh đặt SMILELOG_TV_RESTART=1: tiện ích vừa thay, Chromium chỉ nạp lại khi mở lại trình duyệt.
+    if [ -z "${SMILELOG_TV_RESTART:-}" ] && systemctl is-active --quiet smilelog-tv.service && show_mode_page; then
+      log "Đã chuyển sang $MODE trong trình duyệt đang chạy"
+      return 0
+    fi
     restart_browser "chế độ $MODE"
   fi
 }
@@ -228,6 +401,12 @@ cmd_browser() {
   fi
   # KIOSK_PRINTING="yes": bấm In là in thẳng ra máy in mặc định, không hiện hộp chọn.
   if [ "${KIOSK_PRINTING:-no}" = yes ]; then ext+=(--kiosk-printing); fi
+  # Nghe nhạc: không mở thẳng trang tiện ích từ dòng lệnh. Lúc đó tiện ích chưa nạp xong nên Chromium chặn trang
+  # ("Blocked by Chromium", đo trên Chromium 156). Mở about:blank; tiện ích nạp xong tự đưa tab đó sang music.html
+  # (background.js), không được thì watchdog mở trang chọn nhạc.
+  local url
+  url=$(desired_url)
+  [ "$MODE" != music ] || url=about:blank
   exec "$browser" "${ext[@]}" \
     --kiosk --ozone-platform="$DISPLAY_SERVER" \
     --user-data-dir="$PROFILE" \
@@ -238,7 +417,7 @@ cmd_browser() {
     --check-for-update-interval=31536000 \
     --overscroll-history-navigation=0 --disable-pinch \
     --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-    "$(desired_url)"
+    "$url"
 }
 
 # Chạy bên trong Xorg (xinit gọi). Kết thúc khi Chromium thoát, systemd sẽ mở lại cả phiên.
@@ -266,6 +445,7 @@ cmd_watchdog() {
   # Chế độ Đào tạo: không có kiosk để giám sát.
   [ "$MODE" = training ] && return 0
   mkdir -p "$STATE"
+  audio_route || true
   local json url
   if ! json=$(curl -fsS --max-time 5 "$DEVTOOLS/json/list" 2>/dev/null); then
     # Chromium chưa lên hoặc đã treo. Cho 3 phút trước khi mở lại (lúc khởi động máy cần thời gian).
@@ -275,6 +455,38 @@ cmd_watchdog() {
     return 0
   fi
   rm -f "$STATE/fail-devtools"
+  # Trang Cài đặt (của tiện ích) đang mở thì không tính là trang lạ: trang Smilelog vẫn nằm ở tab sau.
+  json=$(jq '[.[] | select((.url // "") | test("^chrome-extension://[a-p]+/settings[.]html") | not)]' <<<"$json")
+  # Tab Nghe nhạc: người dùng tự điều khiển, watchdog không xét. Ở màn khác nó nằm sau, không tính là trang đang hiện.
+  local music=""
+  if music_available; then
+    music=$(music_target "$json")
+    if [ "$MODE" = music ]; then
+      local registered=$music title
+      [ -n "$music" ] || music=$(jq -r '[.[] | select(.type == "page")][0].id // empty' <<<"$json")
+      url=$(jq -r --arg id "$music" '[.[] | select(.id == $id)][0].url // ""' <<<"$json")
+      title=$(jq -r --arg id "$music" '[.[] | select(.id == $id)][0].title // ""' <<<"$json")
+      # Trang chọn nhạc bị Chromium chặn ("Blocked by Chromium": mở trước khi tiện ích nạp xong): tiêu đề là địa chỉ
+      # chứ không phải "Nghe nhạc". Hai lần liền (trang có thể đang tải) thì bỏ tab đó, mở trang chọn nhạc mới.
+      if [[ "$url" =~ ^chrome-extension://[a-p]{32}/music\.html ]] && [ "$title" != "Nghe nhạc" ]; then
+        if [ "$(bump fail-music-page)" -ge 2 ]; then
+          rm -f "$MUSIC_TARGET_FILE"
+          recover_page "Nghe nhạc: trang chọn nhạc bị chặn"
+        fi
+        return 0
+      fi
+      rm -f "$STATE"/fail-*
+      [ -z "$registered" ] || return 0
+      # Trình duyệt vừa mở thẳng vào Nghe nhạc: trang đang hiện là tab nhạc (người dùng có thể đã bấm sang trang khác).
+      # Trang lỗi hoặc trống thì mở trang chọn nhạc ở tab mới (địa chỉ tiện ích lấy từ trình duyệt đang chạy).
+      case "$url" in
+        chrome-error://* | about:blank | "") recover_page "Nghe nhạc: trang lỗi hoặc trống: ${url:-<không có trang>}" ;;
+        *) if valid_target "$music"; then echo "$music" >"$MUSIC_TARGET_FILE"; fi ;;
+      esac
+      return 0
+    fi
+    [ -z "$music" ] || json=$(jq --arg id "$music" '[.[] | select(.id != $id)]' <<<"$json")
+  fi
   # Chế độ Trình chiếu: người dùng tự điều khiển như Đào tạo, không màn chờ, không đăng nhập, không ép về trang nào.
   # Chỉ giữ trình duyệt sống (ở trên) và máy chủ Trình chiếu trả lời; không trả lời thì khởi động lại một lần.
   if [ "$MODE" = media ]; then
@@ -288,7 +500,7 @@ cmd_watchdog() {
       "$MEDIA_URL"*) rm -f "$STATE/fail-media-page" ;;
       *)
         if [ "$(bump fail-media-page)" -ge 2 ]; then
-          restart_browser "Trình chiếu: đang ở trang ngoài Trình chiếu: ${url:-<không có trang>}"
+          recover_page "Trình chiếu: đang ở trang ngoài Trình chiếu: ${url:-<không có trang>}"
         fi
         ;;
     esac
@@ -320,7 +532,7 @@ cmd_watchdog() {
         rm -f "$STATE/alerted-login"
       fi
     elif [ "$(bump fail-page)" -ge 2 ]; then
-      restart_browser "đang ở màn ngoài phạm vi: ${url:-<không có trang>}"
+      recover_page "đang ở màn ngoài phạm vi: ${url:-<không có trang>}"
     fi
     return 0
   fi
@@ -329,14 +541,14 @@ cmd_watchdog() {
   if ! in_work_hours; then
     case "$url" in
       "$SAVER_URL"*) rm -f "$STATE"/fail-* ;;
-      *) restart_browser "ngoài giờ làm, chuyển sang màn chờ" ;;
+      *) recover_page "ngoài giờ làm, chuyển sang màn chờ" ;;
     esac
     return 0
   fi
 
   case "$url" in
     "$SAVER_URL"*)
-      restart_browser "vào giờ làm, chuyển sang Màn TV"
+      recover_page "vào giờ làm, chuyển sang Màn TV"
       ;;
     # Xét trang login trước: URL login mang theo redirectUrl=/production-tv.
     *"$LOGIN_PATTERN"*)
@@ -353,7 +565,7 @@ cmd_watchdog() {
     *)
       # Trang lỗi mạng, trang trắng, hoặc ai đó bấm sang trang khác.
       if [ "$(bump fail-page)" -ge 2 ]; then
-        restart_browser "đang ở trang lạ: ${url:-<không có trang>}"
+        recover_page "đang ở trang lạ: ${url:-<không có trang>}"
       fi
       ;;
   esac
@@ -366,7 +578,7 @@ cmd_mode() {
     "") echo "$MODE"; return ;;
     --available) echo "$modes"; return ;;
     toggle)
-      # Vòng: tv -> full -> training -> media -> tv (bỏ qua chế độ chưa cài)
+      # Vòng: tv -> full -> training -> media -> music -> tv (bỏ qua chế độ chưa cài)
       for m in $modes $modes; do
         if [ -n "$found" ]; then next=$m; break; fi
         [ "$m" = "$MODE" ] && found=1
@@ -374,6 +586,12 @@ cmd_mode() {
       new=${next:-tv}
       ;;
     tv | full) ;;
+    music)
+      if ! music_available; then
+        echo "Chưa bật chế độ Nghe nhạc: đặt ENABLE_MUSIC=\"yes\" trong $CONF rồi chạy lại install.sh" >&2
+        exit 1
+      fi
+      ;;
     media)
       if ! media_available; then
         echo "Chưa có chế độ Trình chiếu: đặt ENABLE_MEDIA=\"yes\" trong $CONF rồi chạy lại install.sh" >&2
@@ -386,13 +604,13 @@ cmd_mode() {
         exit 1
       fi
       ;;
-    *) echo "Dùng: smilelog-tv mode [tv|full|training|media|toggle]" >&2; exit 2 ;;
+    *) echo "Dùng: smilelog-tv mode [tv|full|training|media|music|toggle]" >&2; exit 2 ;;
   esac
   set -- "$new"
   if grep -q '^MODE=' "$CONF"; then
     sed -i "s/^MODE=.*/MODE=\"$1\"/" "$CONF"
   else
-    printf '\n# Chế độ chạy: tv, full, training hoặc media (đặt bằng: smilelog-tv mode)\nMODE="%s"\n' "$1" >>"$CONF"
+    printf '\n# Chế độ chạy: tv, full, training, media hoặc music (đặt bằng: smilelog-tv mode)\nMODE="%s"\n' "$1" >>"$CONF"
   fi
   MODE=$1
   apply_mode
@@ -478,12 +696,17 @@ cmd_update() {
       return 0
     fi
     # Bản mới lỗi cú pháp thì không cài: giữ bản đang chạy, nhớ commit đó để lượt kiểm tra nhanh bỏ qua.
-    for f in smilelog-tv install.sh uninstall.sh; do
+    for f in smilelog-tv install.sh uninstall.sh smilelog-tv-voices; do
+      # Bản cũ hơn (quay lui) có thể chưa có file này: bỏ qua, không coi là lỗi.
+      git -C "$SRC" cat-file -e "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null || continue
       git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null | bash -n 2>/dev/null || bad+=" $f"
     done
-    # Máy chủ Trình chiếu (Python, systemd chạy thẳng): kiểm cú pháp như trên.
-    git -C "$SRC" show "FETCH_HEAD:smilelog-tv/smilelog-tv-media" 2>/dev/null |
-      python3 -c 'import sys; compile(sys.stdin.buffer.read(), "smilelog-tv-media", "exec")' 2>/dev/null || bad+=" smilelog-tv-media"
+    # Các dịch vụ Python (systemd chạy thẳng): kiểm cú pháp như trên.
+    for f in smilelog-tv-media smilelog-tv-control smilelog-tv-tts notify_tts.py kiosk_admin.py kiosk_audio.py kiosk_bt.py kiosk_settings.py; do
+      git -C "$SRC" cat-file -e "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null || continue
+      git -C "$SRC" show "FETCH_HEAD:smilelog-tv/$f" 2>/dev/null |
+        python3 -c 'import sys; compile(sys.stdin.buffer.read(), sys.argv[1], "exec")' "$f" 2>/dev/null || bad+=" $f"
+    done
     if [ -n "$bad" ]; then
       echo "$new" >"$SRC/.git/smilelog-tv-bad"
       log "Không cài bản ${new:0:7}: lỗi cú pháp ở$bad, giữ bản đang chạy"
@@ -516,6 +739,10 @@ cmd_update_check() {
   [ -d "$SRC/.git" ] || return 0
   # Đang Trình chiếu: không cài giữa buổi chiếu (install.sh mở lại trình duyệt); lượt hằng ngày vẫn chạy.
   [ "$MODE" = media ] && return 0
+  # Đang mở tab Nghe nhạc (ở bất kỳ màn nào): cài bản mới là mở lại trình duyệt, nhạc tắt; để lượt hằng ngày.
+  if music_available && [ -n "$(music_target "$(curl -fsS --max-time 5 "$DEVTOOLS/json/list" 2>/dev/null || echo '[]')")" ]; then
+    return 0
+  fi
   remote=$(GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$SRC" ls-remote origin "refs/heads/$branch" 2>/dev/null |
     awk 'NR == 1 {print $1}') || remote=""
   if [ -z "$remote" ]; then
@@ -647,6 +874,8 @@ cmd_doctor() {
 
   if [ "$MODE" = training ]; then
     systemctl is-active --quiet "$(dm_unit)" && report OK "Giao diện Đào tạo đang chạy" || report LỖI "Giao diện Đào tạo chưa chạy"
+    dm_boot_ok "$(dm_unit)" ||
+      report LỖI "Thiếu $DM_LINK: khởi động lại thì TV đen. Chạy: sudo smilelog-tv mode training"
   else
     systemctl is-active --quiet smilelog-tv.service && report OK "Kiosk đang chạy" || report LỖI "Kiosk không chạy"
     dm=$(dm_unit) && systemctl is-enabled --quiet "$dm" &&
@@ -708,6 +937,14 @@ cmd_doctor() {
   else
     report OK "Trình chiếu: tắt"
   fi
+  if music_available; then
+    p=$(curl -fsS --max-time 5 "$DEVTOOLS/json/list" 2>/dev/null) || p='[]'
+    if [ -n "$(music_target "$p")" ]; then report OK "Nghe nhạc: tab nhạc đang mở"; else report OK "Nghe nhạc: bật, chưa mở tab nhạc"; fi
+  elif [ "${ENABLE_MUSIC:-no}" = yes ]; then
+    report LỖI "Nghe nhạc: thiếu $EXTENSION/music.html, chạy lại install.sh"
+  else
+    report OK "Nghe nhạc: tắt"
+  fi
   if ! command -v tailscale >/dev/null; then
     report CHÚ_Ý "Chưa cài Tailscale: chưa vào máy từ xa được"
   elif tailscale status >/dev/null 2>&1; then
@@ -746,6 +983,8 @@ cmd_status() {
     echo "Chế độ: training (Đào tạo, giao diện Ubuntu)"
   elif [ "$MODE" = media ]; then
     echo "Chế độ: media (Trình chiếu: $MEDIA_URL)"
+  elif [ "$MODE" = music ]; then
+    echo "Chế độ: music (Nghe nhạc)"
   elif [ "$MODE" = full ]; then
     echo "Chế độ: full (Danh sách ca + Kho việc: ${APP_PATHS:-/orders /kho-viec})"
   elif in_work_hours; then
@@ -827,6 +1066,9 @@ case "${1:-}" in
   remote)   shift; cmd_remote "$@" ;;
   rustdesk) shift; cmd_rustdesk "$@" ;;
   restart)  restart_browser "theo lệnh" ;;
+  pin)
+    [ "${2:-}" = reset ] || { echo "Dùng: sudo smilelog-tv pin reset" >&2; exit 2; }
+    rm -f /etc/smilelog-tv.pin && echo "Đã xoá mã PIN trang Cài đặt" ;;
   drive-sync) cmd_drive_sync ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

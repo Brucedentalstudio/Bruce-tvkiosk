@@ -2,12 +2,13 @@
 # install.sh chép file này sang /etc/smilelog-tv.conf nếu chưa có.
 # Sửa /etc/smilelog-tv.conf xong thì chạy lại: sudo ./install.sh
 
-# Chế độ chạy. Đổi nhanh bằng lệnh (lưu vào file này, giữ sau khi khởi động lại): sudo smilelog-tv mode tv|full|training|media
+# Chế độ chạy. Đổi nhanh bằng lệnh (lưu vào file này, giữ sau khi khởi động lại): sudo smilelog-tv mode tv|full|training|media|music
 #   full : màn chính, mặc định. Mở Kho việc (APP_URL), bấm thao tác được, xoay qua các bước khi không ai dùng.
 #          Không có màn chờ ngoài giờ. Mở màn khác ngoài APP_PATHS quá 2 phút thì quay về APP_URL.
 #   tv   : chỉ chiếu Màn TV sản xuất, ngoài giờ làm chuyển sang màn chờ (nếu đặt giờ làm) (TV treo ở Lab)
 #   training: Đào tạo (cần ENABLE_TRAINING="yes")
 #   media: Trình chiếu (cần ENABLE_MEDIA="yes", xem bên dưới)
+#   music: Nghe nhạc (cần ENABLE_MUSIC="yes", xem bên dưới)
 MODE="full"
 
 # Đổi chế độ ngay trên TV, không cần SSH:
@@ -41,6 +42,16 @@ MEDIA_DRIVE_SYNC_MIN="15"
 MEDIA_USB_DIR="/media/usb"
 # Cổng của dịch vụ Trình chiếu, chỉ nghe trong máy (127.0.0.1).
 MEDIA_PORT="9334"
+
+# Chế độ Nghe nhạc (music): mở trang nhạc (YouTube, YouTube Music, Zing MP3, NhacCuaTui, Spotify, SoundCloud,
+# hoặc gõ địa chỉ) trong trình duyệt kiosk. Bật nhạc rồi chuyển sang Kho việc, Màn TV, Trình chiếu: nhạc vẫn phát ở
+# nền. Chuyển sang Đào tạo, "Mở lại trình duyệt", khởi động lại máy thì nhạc dừng. Không cài thêm gì.
+# "yes" là có thêm chế độ Nghe nhạc trong nút ⇄ và vòng Ctrl+Alt+M (chạy lại sudo ./install.sh nếu máy chưa có bản mới).
+ENABLE_MUSIC="no"
+# Tiếng của trình duyệt (Nghe nhạc, video Trình chiếu) đi qua PipeWire, mà PipeWire tự chọn cổng Analog (jack 3.5mm).
+# "notify" (mặc định): NOTIFY_AUDIO_DEVICE là cổng HDMI (ví dụ plughw:CARD=PCH,DEV=3) thì watchdog chuyển card sang
+# HDMI đó mỗi phút nếu bị đổi lại, để nhạc ra loa TV cùng chỗ với giọng đọc. "system": để nguyên PipeWire chọn.
+BROWSER_AUDIO="notify"
 
 # In phiếu, QR: thêm máy in bằng: sudo smilelog-tv printer add TÊN IP
 # "yes": bấm In là in thẳng ra máy in mặc định, không hiện hộp chọn máy in.
@@ -155,3 +166,47 @@ AUTO_UPDATE_CHECK_MIN="10"
 # Webhook nhận báo động (POST JSON {"text": "..."}), ví dụ Make, n8n, Slack.
 # Để trống thì chỉ ghi log (xem bằng: smilelog-tv status).
 ALERT_WEBHOOK=""
+
+# --- Đọc thông báo Smilelog (loa + popup trên màn hình) ---
+# Các mục dưới đây chỉnh được ngay trên TV: nút ⇄ > Cài đặt. Sửa tay trong file cũng được.
+# "yes" rồi chạy lại sudo ./install.sh (lần đầu cài Piper TTS ~60 MB và VieNeu, tải khoảng 1 đến 2 GB,
+# cài ở nền; xem tiến độ: journalctl -u smilelog-tv-voices -f).
+# Thông báo mới từ Smilelog sẽ được đọc to qua loa và hiện popup góc trên bên phải màn hình.
+# Dùng đúng phiên đăng nhập của trình duyệt kiosk, không cần tài khoản riêng; chỉ đọc thông báo
+# MỚI kể từ lúc bật tính năng (thông báo có sẵn khi bật coi như đã biết). Chế độ Đào tạo không đọc.
+# Lưu ý: Smilelog gắn thông báo theo tài khoản, nên TV chỉ đọc thông báo gửi cho chính tài khoản đang
+# đăng nhập, và thông báo TV đã nhận sẽ bị ĐÁNH DẤU ĐÃ ĐỌC trên tài khoản đó. Nên dùng tài khoản riêng
+# cho TV, không dùng tài khoản của một người đang làm việc.
+NOTIFY_ENABLED="no"
+# Số giây giữa hai lần kiểm tra thông báo mới (10 đến 300).
+NOTIFY_POLL_SEC="30"
+# Popup hiện NOTIFY_SHOW_SEC giây (Báo động khẩn cấp tự nhân 3).
+NOTIFY_SHOW_SEC="15"
+# Giờ yên lặng: không đọc to, không popup. Ví dụ NOTIFY_QUIET_START="22:00", NOTIFY_QUIET_END="06:30"
+# (qua đêm được). Để trống là đọc 24/7.
+NOTIFY_QUIET_START=""
+NOTIFY_QUIET_END=""
+# Giọng đọc (thư mục /var/lib/smilelog-tv/piper/). Mặc định giọng vais1000; giọng khác phải tự chép
+# file .onnx và .onnx.json vào thư mục đó.
+NOTIFY_VOICE="vi_VN-vais1000-medium"
+# Cổng phát tiếng. Để trống là cổng mặc định của máy; trên mini PC cổng mặc định thường là giắc tai
+# nghe chứ không phải HDMI nối với TV. Xem danh sách: aplay -l, rồi đặt ví dụ "plughw:CARD=PCH,DEV=3".
+NOTIFY_AUDIO_DEVICE=""
+# yes: giữ công tắc tiếng của cổng HDMI đang chọn ở trạng thái bật (card âm thanh hay để tắt, TV im);
+# được kiểm tra lại ngay trước mỗi lần đọc.
+# no: tắt công tắc đó.
+NOTIFY_HDMI_SOUND="yes"
+# yes: cài và bật Bluetooth để phát ra loa không dây (ghép đôi trên trang Cài đặt). Mất loa thì đọc ra HDMI.
+NOTIFY_BLUETOOTH="no"
+# Độ to giọng đọc, 20 đến 100 (âm lượng loa TV vẫn chỉnh bằng remote).
+NOTIFY_VOLUME="100"
+# Đọc mức nào: all (tất cả), warn (Cảnh báo trở lên), alarm (chỉ Báo động khẩn cấp).
+# Thông báo dưới mức không đọc và vẫn để chưa đọc.
+NOTIFY_LEVEL="all"
+# Giọng đọc: auto (VieNeu khi sẵn sàng, đang nạp hoặc lỗi thì Piper), vieneu, piper (không nạp VieNeu).
+NOTIFY_ENGINE="auto"
+# Model VieNeu: nano (24 kHz, nhanh, ~0,6 GB RAM) hoặc turbo (48 kHz, hay hơn, ~2,1 GB RAM, chậm hơn).
+# VieNeu cần máy từ 4 GB RAM; trên Raspberry Pi chỉ cài khi đặt NOTIFY_ENGINE="vieneu".
+NOTIFY_VIENEU_MODEL="nano"
+# Tên giọng VieNeu (danh sách trong trang Cài đặt). Để trống là giọng mặc định của model.
+NOTIFY_VIENEU_VOICE=""

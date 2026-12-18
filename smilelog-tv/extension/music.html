@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Nghe nhạc</title>
+  <link rel="stylesheet" href="music.css">
+</head>
+<body>
+  <main>
+    <h1>Nghe nhạc</h1>
+    <p class="hint">Chọn trang nhạc, bật bài rồi chuyển sang Kho việc, Màn TV hay Trình chiếu: nhạc vẫn phát.
+      Chuyển sang Đào tạo hoặc bấm "Mở lại trình duyệt" thì nhạc dừng.</p>
+    <form id="go">
+      <input id="q" type="search" autocomplete="off" placeholder="Tìm bài hát trên YouTube, hoặc gõ địa chỉ trang (zingmp3.vn)" aria-label="Tìm bài hát hoặc địa chỉ trang">
+      <button type="submit">Mở</button>
+    </form>
+    <nav class="sites">
+      <a href="https://www.youtube.com/"><b>YouTube</b><span>Video, nhạc, danh sách phát</span></a>
+      <a href="https://music.youtube.com/"><b>YouTube Music</b><span>Nhạc, radio theo bài</span></a>
+      <a href="https://zingmp3.vn/"><b>Zing MP3</b><span>Nhạc Việt, bảng xếp hạng</span></a>
+      <a href="https://www.nhaccuatui.com/"><b>NhacCuaTui</b><span>Nhạc Việt, playlist</span></a>
+      <a href="https://open.spotify.com/"><b>Spotify</b><span>Cần đăng nhập tài khoản Spotify</span></a>
+      <a href="https://soundcloud.com/"><b>SoundCloud</b><span>Nhạc không lời, nhạc tự do</span></a>
+    </nav>
+    <p class="hint small">Trên trang nhạc: nút <b>♫ Trang nhạc</b> để về đây, <b>← Quay lại</b> để về trang trước, <b>⇄</b> (hoặc Ctrl+Alt+M) để đổi chế độ.
+      Khi máy đọc thông báo, nhạc tạm tắt tiếng rồi tự bật lại.</p>
+  </main>
+  <script src="switch.js"></script>
+  <script src="music.js"></script>
+</body>
+</html>

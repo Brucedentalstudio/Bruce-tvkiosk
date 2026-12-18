@@ -1,96 +1,5 @@
-// Nút nổi góc dưới bên trái: bấm để mở bảng, bấm lần nữa để xác nhận đổi chế độ.
-// Hai bước để người đi ngang không đổi nhầm. Bảng tự đóng sau 8 giây.
-(() => {
-  if (window.top !== window || document.getElementById('smilelog-tv-switch')) return;
-
-  const LABEL = { full: 'Kho việc (màn chính)', tv: 'Màn TV sản xuất', training: 'Đào tạo (Ubuntu, LibreOffice)', media: 'Trình chiếu' };
-  const host = document.createElement('div');
-  host.id = 'smilelog-tv-switch';
-  host.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647';
-  const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `
-    <style>
-      :host { all: initial; }
-      * { box-sizing: border-box; font: 500 14px/1.3 system-ui, "DejaVu Sans", sans-serif; }
-      .pill { width: 36px; height: 36px; border-radius: 18px; border: 0; cursor: pointer;
-        background: rgba(30,30,30,.55); color: #fff; font-size: 18px; opacity: .35; transition: opacity .2s; }
-      .pill:hover, .pill:focus { opacity: 1; }
-      .panel { display: none; width: 300px; padding: 12px; border-radius: 12px;
-        background: rgba(20,20,20,.92); color: #eee; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
-      .open .panel { display: block; } .open .pill { display: none; }
-      .now { color: #aaa; font-size: 12px; margin-bottom: 8px; }
-      .now b { font-weight: 700; color: #fff; }
-      button.act { display: block; width: 100%; margin-top: 6px; padding: 10px; border: 0; border-radius: 8px;
-        cursor: pointer; background: #3b3b3b; color: #fff; text-align: left; }
-      button.main { background: #2563eb; }
-      .msg { margin-top: 8px; font-size: 12px; color: #fbbf24; }
-    </style>
-    <div class="wrap">
-      <button class="pill" title="Đổi chế độ màn hình (Ctrl+Alt+M)" aria-label="Đổi chế độ màn hình">⇄</button>
-      <div class="panel" role="dialog" aria-label="Đổi chế độ màn hình">
-        <div class="now">Đang chạy: <b class="cur">…</b></div>
-        <div class="targets"></div>
-        <button class="act restart">Mở lại trình duyệt</button>
-        <button class="act close">Đóng</button>
-        <div class="msg" hidden></div>
-      </div>
-    </div>`;
-  const $ = (s) => root.querySelector(s);
-  const wrap = $('.wrap');
-  const msg = $('.msg');
-  let timer;
-
-  const send = (action) => new Promise((ok) => chrome.runtime.sendMessage({ action }, (r) => ok(r || {})));
-  const close = () => { wrap.classList.remove('open'); msg.hidden = true; clearTimeout(timer); };
-  const say = (text) => { msg.textContent = text; msg.hidden = false; };
-
-  const openPanel = async () => {
-    wrap.classList.add('open');
-    clearTimeout(timer);
-    timer = setTimeout(close, 8000);
-    const r = await send('mode');
-    if (r.error || !r.mode) {
-      $('.cur').textContent = 'không rõ';
-      say('Không liên lạc được dịch vụ điều khiển trên máy.');
-      return;
-    }
-    $('.cur').textContent = LABEL[r.mode] || r.mode;
-    const targets = $('.targets');
-    targets.textContent = '';
-    // Kho việc là màn chính: nút "Chuyển sang Kho việc" luôn đứng đầu.
-    const order = (m) => (m === 'full' ? 0 : 1);
-    for (const m of (r.modes || ['full', 'tv']).filter((x) => x !== r.mode).sort((a, b) => order(a) - order(b))) {
-      const b = document.createElement('button');
-      b.className = 'act main';
-      b.textContent = `Chuyển sang ${LABEL[m] || m}`;
-      b.addEventListener('click', async () => {
-        const res = await send(`mode/${m}`);
-        say(res.ok ? 'Đang chuyển, màn hình sẽ đổi trong vài giây…' : res.error ? 'Không chuyển được.' : 'Vừa chuyển xong, chờ vài giây.');
-      });
-      targets.appendChild(b);
-    }
-  };
-  $('.pill').addEventListener('click', openPanel);
-  $('.restart').addEventListener('click', async () => {
-    const r = await send('restart');
-    say(r.ok ? 'Đang mở lại trình duyệt…' : 'Không mở lại được.');
-  });
-  $('.close').addEventListener('click', close);
-
-  // Tiện ích luôn chạy (để chống lưu ảnh); SHOW_SWITCH_BUTTON="no" thì chỉ ẩn nút.
-  send('settings').then((s) => {
-    if (s.switch_button === false) return;
-    document.documentElement.appendChild(host);
-    // Trang Trình chiếu (http://127.0.0.1:<cổng>) nhờ mở bảng này qua postMessage; trang Smilelog không đổi gì.
-    // Nút bị ẩn thì không báo sẵn sàng: trang Trình chiếu tự hiện gợi ý Ctrl+Alt+M.
-    if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
-      window.addEventListener('message', (e) => {
-        if (e.origin === location.origin && e.source === window && e.data && e.data.type === 'smilelog-tv:open-switch-panel') openPanel();
-      });
-      window.postMessage({ type: 'smilelog-tv:switch-panel-ready' }, location.origin);
-    }
-  });
-})();
+// Nút nổi ⇄ đổi chế độ: mã nằm trong switch.js (nạp trước file này).
+window.smilelogTvSwitch();
 
 // Chống lưu ảnh cho màn hình sáng 24/7 và xoay bước Kho việc. Giá trị lấy từ /etc/smilelog-tv.conf qua
 // dịch vụ trên máy (đã kiểm tra ở đó), đọc lại mỗi phút; dịch vụ không trả lời thì mọi tính năng tắt.
@@ -369,4 +278,137 @@
   load();
   setInterval(load, 60000);
   setInterval(tick, 1000);
+})();
+
+// Đọc thông báo Smilelog: poll API với cookie phiên của tab này, chỉ báo thông báo MỚI và chưa đọc
+// (lần poll đầu chỉ ghi nhận, không đọc lại thông báo cũ khi vừa bật máy), gửi cho dịch vụ trên máy để
+// đọc to và hiện popup, dịch vụ nhận thì mới đánh dấu đã đọc. Nhiều tab cùng poll: dịch vụ lọc trùng theo id.
+(() => {
+  if (window.top !== window || window.smilelogTvNotify) return;
+  window.smilelogTvNotify = true;
+  const SEEN_KEY = 'smilelog-tv-notify-seen';
+  const Z = 2147483645;
+  const COLORS = { Info: '#1d4ed8', Warning: '#b45309', Alarm: '#b91c1c' };
+  let cfg = {};
+  let enabled = false;
+  let lastPoll = -Infinity;
+  let lastFetchPending = -Infinity;
+  let popup = null;
+  let popupTimer = 0;
+
+  const send = (action, extra) => new Promise((ok) => {
+    try {
+      chrome.runtime.sendMessage({ action, ...extra }, (r) => ok((!chrome.runtime.lastError && r) || {}));
+    } catch (e) {
+      ok({});
+    }
+  });
+
+  const seenIds = () => {
+    try {
+      return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) || '[]'));
+    } catch (e) {
+      return new Set();
+    }
+  };
+  const saveSeen = (ids) => {
+    try {
+      sessionStorage.setItem(SEEN_KEY, JSON.stringify([...ids].slice(-500)));
+    } catch (e) { /* sessionStorage đầy hoặc bị chặn: bỏ dedup giữa các lần tải tab */ }
+  };
+
+  function hidePopup() {
+    clearTimeout(popupTimer);
+    if (popup) popup.remove();
+    popup = null;
+  }
+
+  function showPopup(items) {
+    hidePopup();
+    const worst = items.some((n) => n.severity === 3) ? 3 : items.some((n) => n.severity === 2) ? 2 : 1;
+    const color = COLORS[worst === 3 ? 'Alarm' : worst === 2 ? 'Warning' : 'Info'];
+    popup = document.createElement('div');
+    popup.id = 'smilelog-tv-notify';
+    popup.style.cssText = `position:fixed;top:12px;right:12px;z-index:${Z};max-width:420px;` +
+      'border-radius:12px;padding:14px 16px;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.45);' +
+      `background:${color};font:500 15px/1.4 system-ui,"DejaVu Sans",sans-serif;cursor:pointer`;
+    popup.textContent = items.map((n) => n.title || n.message || '').filter(Boolean).join('\n') || 'Thông báo mới';
+    popup.style.whiteSpace = 'pre-line';
+    popup.addEventListener('click', hidePopup);
+    document.documentElement.appendChild(popup);
+    const sec = (cfg.notify_show_sec || 15) * (worst === 3 ? 3 : 1) * 1000;
+    popupTimer = setTimeout(hidePopup, sec);
+  }
+
+  async function poll() {
+    let res;
+    try {
+      res = await fetch('/api/me/notifications?take=20', { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    } catch (e) {
+      return;
+    }
+    if (!res.ok) return;
+    let list;
+    try {
+      list = await res.json();
+    } catch (e) {
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    const seen = seenIds();
+    const fresh = [];
+    for (const n of list) {
+      if (n && n.id != null && !seen.has(n.id)) {
+        seen.add(n.id);
+        if (window.smilelogTvNotifyPrimed && !n.isRead) fresh.push(n);
+      }
+    }
+    fresh.reverse(); // máy chủ trả mới nhất trước: đọc theo thứ tự xảy ra
+    const primed = window.smilelogTvNotifyPrimed;
+    window.smilelogTvNotifyPrimed = true;
+    saveSeen(seen);
+    if (!primed || !fresh.length) return;
+    const items = fresh.map((n) => ({
+      id: n.id, title: n.title || '', message: n.message || '', severity: n.severity,
+      titleKey: n.titleKey || null, messageKey: n.messageKey || null, params: n.params || null,
+    }));
+    // Chỉ đánh dấu đã đọc những cái dịch vụ nhận: tắt, giờ yên lặng, dưới mức đã chọn, tab khác đã gửi
+    // thì để nguyên chưa đọc.
+    const r = await send('notify', { items });
+    for (const id of r.ids || []) {
+      fetch(`/api/me/notifications/${id}/read`, { method: 'POST', credentials: 'include' }).catch(() => {});
+    }
+  }
+
+  async function fetchPending() {
+    if (document.hidden) return; // lấy là xoá khỏi hàng đợi: tab nền lấy thì popup không ai thấy
+    const r = await send('pendingNotifs');
+    const items = r && r.items;
+    if (Array.isArray(items) && items.length) showPopup(items);
+  }
+
+  function tickNotify() {
+    if (!enabled) return;
+    const now = Date.now();
+    if (now - lastPoll >= (cfg.notify_poll_sec || 30) * 1000) {
+      lastPoll = now;
+      poll();
+    }
+    if (now - lastFetchPending >= 5000) {
+      lastFetchPending = now;
+      fetchPending();
+    }
+  }
+
+  const loadCfg = () => send('settings').then((s) => {
+    cfg = s && !s.error ? s : {};
+    enabled = !!cfg.notify_enabled;
+    if (!enabled) {
+      hidePopup();
+      window.smilelogTvNotifyPrimed = false;
+    }
+  });
+  loadCfg();
+  setInterval(loadCfg, 60000);
+  setInterval(tickNotify, 1000);
 })();
