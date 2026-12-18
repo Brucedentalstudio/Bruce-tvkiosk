@@ -4,6 +4,18 @@ const BASE = 'http://127.0.0.1:9333';
 // settings: giá trị chống lưu ảnh và xoay bước Kho việc, dịch vụ đã kiểm tra từ /etc/smilelog-tv.conf.
 const ACTIONS = { mode: 'GET', settings: 'GET', toggle: 'POST', restart: 'POST', notify: 'POST', pendingNotifs: 'GET' };
 const token = fetch(chrome.runtime.getURL('token.json')).then((r) => r.json()).then((j) => j.token);
+const MUSIC_PAGE = chrome.runtime.getURL('music.html');
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+async function call(action, method, body) {
+  const init = { method, headers: { 'X-Smilelog-Token': await token } };
+  if (body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${BASE}/${action}`, init);
+  return res.json();
+}
 
 // Trang Cài đặt: kiosk không có thanh tab nên đã mở thì chỉ đưa lên trước, không mở thêm.
 async function openSettings() {
@@ -13,33 +25,86 @@ async function openSettings() {
   else await chrome.tabs.create({ url });
 }
 
+// Tab Nghe nhạc: music.html báo id tab của nó khi mở. Id giữ nguyên khi tab đi sang YouTube, Zing MP3...
+// Lưu trong storage.session (còn khi service worker ngủ dậy, mất khi trình duyệt mở lại: lúc đó nhạc cũng đã tắt).
+const musicTab = () => chrome.storage.session.get('musicTab').then((r) => r.musicTab);
+chrome.tabs.onRemoved.addListener(async (id) => {
+  if (id === (await musicTab())) chrome.storage.session.remove('musicTab');
+});
+
+// Đang đọc thông báo: tắt tiếng tab nhạc cho nghe rõ, đọc xong bật lại. Người dùng tự tắt tiếng thì để nguyên.
+let ducking = false;
+async function duckMusic() {
+  const id = await musicTab();
+  if (ducking || id === undefined) return;
+  try {
+    const tab = await chrome.tabs.get(id);
+    if (!tab.audible || (tab.mutedInfo && tab.mutedInfo.muted)) return;
+  } catch (e) {
+    return;
+  }
+  ducking = true;
+  try {
+    await chrome.tabs.update(id, { muted: true });
+    const end = Date.now() + 180000;
+    while (Date.now() < end) {
+      await sleep(1000);
+      await chrome.tabs.get(id); // gọi API của tiện ích để service worker không ngủ giữa chừng; tab đóng thì dừng
+      const r = await call('speaking', 'GET').catch(() => ({}));
+      if (!r.speaking) break;
+    }
+  } catch (e) {
+    /* tab nhạc đã đóng */
+  } finally {
+    ducking = false;
+    chrome.tabs.update(id, { muted: false }).catch(() => {});
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  const tabId = sender.tab && sender.tab.id;
   if (msg && msg.action === 'openSettings') {
     openSettings();
     return false;
   }
+  if (msg && msg.action === 'musicTab') {
+    // Chỉ chính trang music.html của tiện ích được tự nhận là tab nhạc.
+    if (tabId !== undefined && (sender.url || '').startsWith(MUSIC_PAGE)) chrome.storage.session.set({ musicTab: tabId });
+    return false;
+  }
+  if (msg && msg.action === 'isMusicTab') {
+    musicTab().then((id) => reply({ music: tabId !== undefined && tabId === id }));
+    return true;
+  }
+  if (msg && msg.action === 'musicHome') {
+    musicTab().then((id) => { if (tabId !== undefined && tabId === id) chrome.tabs.update(tabId, { url: MUSIC_PAGE }); });
+    return false;
+  }
   // Tab mở thêm (ví dụ "Xem 3D"): kiosk không có thanh tab, nên tabs.js hỏi có cần nút Đóng không.
   if (msg && msg.action === 'tabCount') {
-    // Không tính trang Cài đặt (có nút Đóng riêng): kẻo trang Smilelog hiện nút đóng chính nó.
-    Promise.all([chrome.tabs.query({}), chrome.runtime.getContexts({ contextTypes: ['TAB'] })])
-      .then(([tabs, own]) => reply({ count: tabs.length - own.length }));
+    // Không tính trang Cài đặt (có nút Đóng riêng) và tab nhạc nằm sau: kẻo trang Smilelog hiện nút đóng chính nó.
+    // Tab nhạc không bao giờ có nút Đóng; tab mở ra từ tab nhạc thì luôn có, để quay về được tab nhạc.
+    Promise.all([chrome.tabs.query({}), chrome.runtime.getContexts({ contextTypes: ['TAB'] }), musicTab()])
+      .then(([tabs, own, music]) => {
+        if (music !== undefined && tabId === music) return reply({ count: 0 });
+        if (music !== undefined && sender.tab.openerTabId === music) return reply({ count: 2 });
+        const skip = new Set(own.map((c) => c.tabId));
+        if (music !== undefined) skip.add(music);
+        reply({ count: tabs.filter((t) => !skip.has(t.id)).length });
+      });
     return true;
   }
   if (msg && msg.action === 'closeTab' && sender.tab) {
     chrome.tabs.remove(sender.tab.id);
     return false;
   }
-  const method = msg && /^mode\/(tv|full|training|media)$/.test(msg.action) ? 'POST' : ACTIONS[msg && msg.action];
+  const method = msg && /^mode\/(tv|full|training|media|music)$/.test(msg.action) ? 'POST' : ACTIONS[msg && msg.action];
   if (!method) return false;
   (async () => {
     try {
-      const init = { method, headers: { 'X-Smilelog-Token': await token } };
-      if (msg.action === 'notify') {
-        init.headers['Content-Type'] = 'application/json';
-        init.body = JSON.stringify({ items: msg.items || [] });
-      }
-      const res = await fetch(`${BASE}/${msg.action}`, init);
-      reply(await res.json());
+      const r = await call(msg.action, method, msg.action === 'notify' ? { items: msg.items || [] } : undefined);
+      reply(r);
+      if (msg.action === 'notify' && r && r.accepted > 0) duckMusic();
     } catch (e) {
       reply({ error: String(e) });
     }

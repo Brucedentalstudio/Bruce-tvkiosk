@@ -167,6 +167,18 @@ class NotifierTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual((len(done), peak[0]), (2, 1))
 
+    def test_speaking_while_batches_wait_or_play(self):
+        release = threading.Event()
+        notifier = ctl.Notifier(speak=lambda *_: release.wait(2) or True)
+        self.assertFalse(notifier.speaking)
+        notifier.submit([{"id": 1}], ctl.read_conf(self.conf_on), "full")
+        self.assertTrue(notifier.speaking)  # ngay khi nhận: tiện ích tắt tiếng tab nhạc trước khi máy cất tiếng
+        release.set()
+        deadline = time.time() + 3
+        while notifier.speaking and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(notifier.speaking)
+
     def test_level_filter_leaves_lower_ones_unaccepted(self):
         items = [{"id": 1, "severity": 1}, {"id": 2, "severity": 2}, {"id": 3, "severity": 3}, {"id": 4}]
         for level, ids in (("all", [1, 2, 3, 4]), ("warn", [2, 3]), ("alarm", [3])):
@@ -362,6 +374,10 @@ class NotifyEndpoint(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(self.spoken, ["Cảnh báo: Ca mới. m. Vui lòng kiểm tra."])
         self.assertEqual(self.get("/pendingNotifs")["items"], items)
+        deadline = time.time() + 2
+        while self.get("/speaking")["speaking"] and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.get("/speaking"), {"speaking": False})
         self.assertEqual(self.get("/pendingNotifs")["items"], [])
 
     def test_notify_bad_json(self):

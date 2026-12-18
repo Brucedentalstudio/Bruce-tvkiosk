@@ -129,6 +129,35 @@ class Audio(unittest.TestCase):
         shutil.rmtree(os.path.dirname(got))
         self.assertGreater(len(kiosk_audio.chime()), 20000)
 
+    def test_busy_port_reads_through_kiosk_pipewire(self):
+        # Trình duyệt đang phát nhạc qua PipeWire giữ cổng HDMI: aplay báo bận, đọc lại từ đầu qua PipeWire của kiosk.
+        real_popen = subprocess.Popen
+        got = os.path.join(tempfile.mkdtemp(), "pcm")
+        seen = []
+
+        def fake(args, **kwargs):
+            owner = {k: kwargs.pop(k) for k in ("user", "group", "extra_groups") if k in kwargs}
+            seen.append((args, owner, kwargs.get("env") or {}))
+            if "pipewire" in args:
+                code = "import sys; open(sys.argv[1], 'wb').write(sys.stdin.buffer.read())"
+            else:  # mở cổng lỗi ngay, không đọc stdin
+                code = "import sys; sys.stderr.write('aplay: main:850: audio open error: Device or resource busy'); sys.exit(1)"
+            return real_popen([sys.executable, "-c", code, got], **kwargs)
+
+        runtime = (999, 998, "/run/user/999")
+        with mock.patch.object(kiosk_audio.subprocess, "Popen", fake), mock.patch("sys.stderr"):
+            self.assertTrue(kiosk_audio.play(iter([b"ab", b"cd", b"ef"]), 24000, HDMI0, pipewire=lambda: runtime))
+            with open(got, "rb") as f:
+                self.assertEqual(f.read(), b"abcdef")
+            self.assertEqual(seen[1][0][:4], ["aplay", "-q", "-D", "pipewire"])
+            self.assertEqual(seen[1][1], {"user": 999, "group": 998, "extra_groups": []})
+            self.assertEqual(seen[1][2]["PIPEWIRE_RUNTIME_DIR"], "/run/user/999")
+            # Không có PipeWire của kiosk, hay lỗi khác "bận": không thử lại.
+            seen.clear()
+            self.assertFalse(kiosk_audio.play([b"ab"], 24000, HDMI0, pipewire=lambda: None))
+            self.assertEqual(len(seen), 1)
+        shutil.rmtree(os.path.dirname(got))
+
 
 class Settings(unittest.TestCase):
     def test_only_known_keys_with_safe_values(self):

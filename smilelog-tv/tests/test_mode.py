@@ -61,7 +61,7 @@ class Mode(unittest.TestCase):
                         SMILELOG_TV_DM_LINK=self.link)
 
     def bash(self, body):
-        prog = "%s\nrestart_browser() { :; }\nDM_LINK=$SMILELOG_TV_DM_LINK\n%s\n" % (functions(), body)
+        prog = "%s\nrestart_browser() { :; }\nshow_mode_page() { return 1; }\nDM_LINK=$SMILELOG_TV_DM_LINK\n%s\n" % (functions(), body)
         return subprocess.run(["bash", "-euc", prog], env=self.env, capture_output=True, text=True)
 
     def mode(self, mode):

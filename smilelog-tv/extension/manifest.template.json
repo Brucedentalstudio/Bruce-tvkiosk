@@ -2,11 +2,13 @@
   "manifest_version": 3,
   "name": "Smilelog TV: đổi chế độ",
   "version": "1.0",
-  "description": "Nút nổi để đổi giữa Màn TV và Danh sách ca & Kho việc ngay trên màn hình.",
+  "description": "Nút nổi để đổi chế độ màn hình (Kho việc, Màn TV, Trình chiếu, Nghe nhạc) ngay trên màn hình.",
   "background": { "service_worker": "background.js" },
+  "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1:9333/*"],
   "content_scripts": [
-    { "matches": [], "js": ["content.js"], "run_at": "document_idle" },
-    { "matches": ["<all_urls>"], "js": ["tabs.js"], "run_at": "document_idle" }
+    { "matches": [], "js": ["switch.js", "content.js"], "run_at": "document_idle" },
+    { "matches": ["<all_urls>"], "js": ["tabs.js"], "run_at": "document_idle" },
+    { "matches": ["<all_urls>"], "js": ["switch.js", "music-bar.js"], "run_at": "document_idle" }
   ]
 }

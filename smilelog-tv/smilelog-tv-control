@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """smilelog-tv-control: đổi chế độ ngay trên TV, không cần SSH.
 
-- Phím tắt từ mọi bàn phím cắm vào máy: Ctrl+Alt+M đổi chế độ theo vòng tv -> full -> training,
+- Phím tắt từ mọi bàn phím cắm vào máy: Ctrl+Alt+M đổi chế độ theo vòng tv -> full -> training -> media -> music,
   Ctrl+Alt+R mở lại trình duyệt.
 - HTTP chỉ nghe 127.0.0.1 cho nút nổi trong trình duyệt. Mọi lệnh cần token trong /etc/smilelog-tv.token,
   nên trang web lạ mở trên máy không gọi được.
@@ -34,7 +34,7 @@ TOKEN_FILE = os.environ.get("SMILELOG_TV_TOKEN", "/etc/smilelog-tv.token")
 PORT = int(os.environ.get("SMILELOG_TV_CONTROL_PORT", "9333"))
 SOCKET = os.environ.get("SMILELOG_TV_SOCKET", "/run/smilelog-tv/control.sock")
 SOCKET_GROUP = os.environ.get("SMILELOG_TV_SOCKET_GROUP", "daotao")
-MODE_RE = re.compile(r"^(tv|full|training|media)$")
+MODE_RE = re.compile(r"^(tv|full|training|media|music)$")
 PIN_FILE = os.environ.get("SMILELOG_TV_PIN", "/etc/smilelog-tv.pin")
 COOLDOWN = 5  # giây: bấm lặp trong lúc trình duyệt đang mở lại thì bỏ qua
 
@@ -121,6 +121,12 @@ class Notifier:
         self.speak_lock = threading.Lock()  # một loa: mỗi lúc chỉ một đợt được đọc
         self.pending = []  # chờ content.js lấy hiện popup
         self.seen = {}  # id -> thời điểm nhận, để lọc trùng giữa các tab
+        self.batches = 0  # số đợt đang chờ đọc hoặc đang đọc: tiện ích tắt tiếng tab nhạc trong lúc này
+
+    @property
+    def speaking(self):
+        with self.lock:
+            return self.batches > 0
 
     def _quiet(self, conf):
         s = settings(conf, "tv")
@@ -157,19 +163,24 @@ class Notifier:
             return []
         with self.lock:
             self.pending.extend(accepted)
+            self.batches += 1
         threading.Thread(target=self._speak_all, args=(accepted, speak_options(s), s["notify_hdmi_sound"]),
                          daemon=True).start()
         return [item["id"] for item in accepted]
 
     def _speak_all(self, items, opts, hdmi_sound=False):
         # Đợt đến sau chờ đợt trước đọc xong, không nói chồng lên nhau.
-        with self.speak_lock:
-            for item in items:
-                try:
-                    if not self._speak_one(item, opts, hdmi_sound):
-                        log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
-                except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
-                    log(f"Không đọc được thông báo: {type(e).__name__}")
+        try:
+            with self.speak_lock:
+                for item in items:
+                    try:
+                        if not self._speak_one(item, opts, hdmi_sound):
+                            log("Không đọc được thông báo: kiểm tra piper, aplay, file giọng và loa")
+                    except Exception as e:  # không ghi nội dung thông báo (có tên bệnh nhân) vào log
+                        log(f"Không đọc được thông báo: {type(e).__name__}")
+        finally:
+            with self.lock:
+                self.batches -= 1
 
     def _speak_one(self, item, opts, hdmi_sound):
         chosen = opts.get("device", "")
@@ -357,6 +368,8 @@ def make_handler(actions, token, trusted=False, notifier=None, admin=None):
                 return self.reply(200, settings(read_conf(), actions.mode()))
             if self.path == "/pendingNotifs" and notifier:
                 return self.reply(200, {"items": notifier.take_pending()})
+            if self.path == "/speaking" and notifier:
+                return self.reply(200, {"speaking": notifier.speaking})
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):

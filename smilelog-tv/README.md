@@ -3,7 +3,7 @@
 Biến một máy tính nhỏ cắm vào cổng HDMI của TV thành màn hình kiosk chạy Smilelog. Bật điện là
 tự vào Smilelog, mất điện hay trình duyệt treo thì tự hồi phục.
 
-## Bốn chế độ
+## Các chế độ
 
 | | `tv` | `full` (mặc định, màn chính Kho việc) | `training` (Đào tạo) | `media` (Trình chiếu) |
 |---|---|---|---|---|
@@ -68,6 +68,26 @@ Cài một lần trên Google, rồi mỗi TV chỉ cần khoá và ID thư mụ
 - Kiểm trên máy thật (chưa kiểm chứng): remote rclone dựng bằng biến môi trường, thư mục chỉ chia sẻ cho service
   account (Người xem) liệt kê được không cần `--drive-shared-with-me`, và rclone không báo lỗi khi thiếu file cấu hình.
 
+### Chế độ Nghe nhạc
+
+Bật: đặt `ENABLE_MUSIC="yes"` trong `/etc/smilelog-tv.conf` (máy đã có bản mới thì không cần cài thêm gì). Nút ⇄
+có thêm **"Chuyển sang Nghe nhạc"**, vòng Ctrl+Alt+M có thêm Nghe nhạc, hoặc `sudo smilelog-tv mode music`.
+
+- Màn Nghe nhạc mở trang chọn nhạc: YouTube, YouTube Music, Zing MP3, NhacCuaTui, Spotify, SoundCloud, ô tìm bài
+  (tìm trên YouTube) hoặc gõ địa chỉ trang. Trên trang nhạc có nút **♫ Trang nhạc** (về trang chọn) và **← Quay lại**
+  cạnh nút ⇄.
+- Bật bài rồi chuyển sang **Kho việc, Màn TV, Trình chiếu**: nhạc vẫn phát ở nền. Quay lại Nghe nhạc là thấy đúng
+  trang đang phát.
+- Nhạc **dừng** khi: chuyển sang **Đào tạo**, bấm **"Mở lại trình duyệt"** (Ctrl+Alt+R), trình duyệt treo phải mở lại,
+  khởi động lại máy (`REBOOT_AT`), lượt cập nhật hằng ngày (`AUTO_UPDATE_AT`).
+- Có tab nhạc thì đổi giữa các màn trình duyệt không mở lại trình duyệt nữa (chỉ đổi tab, nhanh hơn). Các tab mở
+  thêm (ví dụ "Xem 3D") đóng khi đổi màn.
+- Đang có tab nhạc thì lượt kiểm tra bản mới (`AUTO_UPDATE_CHECK_MIN`) bỏ qua, để không cắt nhạc giữa chừng.
+- Lúc máy đọc thông báo, tab nhạc tạm tắt tiếng rồi tự bật lại. Nếu nhạc đang giữ cổng HDMI, giọng đọc đi qua
+  PipeWire của trình duyệt, ra cùng loa với nhạc.
+- Nhạc phát ra cổng âm thanh mặc định của trình duyệt (PipeWire), không theo `NOTIFY_AUDIO_DEVICE` và chưa ra loa
+  Bluetooth. Không nghe thấy trên TV thì gửi kết quả `sudo -u smilelog-tv XDG_RUNTIME_DIR=/run/user/$(id -u smilelog-tv) wpctl status` cho người hỗ trợ.
+
 Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau dấu `#` trên thanh địa chỉ) vào
 `APP_PATHS` trong `/etc/smilelog-tv.conf`, ví dụ `APP_PATHS="/orders /kho-viec /today/mine"`.
 
@@ -76,9 +96,9 @@ Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau 
 | Cách | Thao tác |
 |---|---|
 | **Nút nổi** ⇄ góc dưới bên trái | Bấm ⇄ để mở bảng, bấm **"Chuyển sang …"** (một nút cho mỗi chế độ khác) để xác nhận. Bảng có thêm **"Cài đặt"** và **"Mở lại trình duyệt"**, tự đóng sau 8 giây |
-| **Phím tắt** (cắm bàn phím USB hoặc không dây) | **Ctrl+Alt+M** đổi vòng Màn TV → Ca & Kho việc → Đào tạo → Trình chiếu → Màn TV (bỏ qua chế độ chưa bật); **Ctrl+Alt+R** mở lại trình duyệt. Dùng được cả trong chế độ Đào tạo |
+| **Phím tắt** (cắm bàn phím USB hoặc không dây) | **Ctrl+Alt+M** đổi vòng Màn TV → Ca & Kho việc → Đào tạo → Trình chiếu → Nghe nhạc → Màn TV (bỏ qua chế độ chưa bật); **Ctrl+Alt+R** mở lại trình duyệt. Dùng được cả trong chế độ Đào tạo |
 | **Biểu tượng** trong chế độ Đào tạo | **Quay về Ca & Kho việc**, **Quay về Màn TV** trên thanh bên trái |
-| **SSH** | `sudo smilelog-tv mode tv`, `mode full`, `mode training`, `mode media`, `mode toggle`, hoặc `mode` để xem chế độ hiện tại |
+| **SSH** | `sudo smilelog-tv mode tv`, `mode full`, `mode training`, `mode media`, `mode music`, `mode toggle`, hoặc `mode` để xem chế độ hiện tại |
 
 - Màn hình tải lại trong vài giây sau khi đổi. Bấm lặp trong 5 giây đó bị bỏ qua, nên không đổi
   nhầm hai lần.
@@ -310,7 +330,7 @@ Lệnh này ghi `MODE="full"` vào `/etc/smilelog-tv.conf` (giữ sau khi khởi
 ```bash
 sudo smilelog-tv status     # trang đang mở, lịch hẹn giờ, 20 dòng log gần nhất
 sudo smilelog-tv restart    # mở lại trình duyệt
-sudo smilelog-tv mode full  # đổi chế độ (tv | full | training | media | toggle)
+sudo smilelog-tv mode full  # đổi chế độ (tv | full | training | media | music | toggle)
 sudo smilelog-tv doctor     # kiểm tra máy, gửi kết quả cho người hỗ trợ
 sudo smilelog-tv update     # cập nhật ngay từ GitHub
 sudo smilelog-tv printer list  # máy in (add TÊN IP | default TÊN | test)

@@ -128,22 +128,32 @@ def chime(rate=22050):
     return samples.tobytes()
 
 
-def play(chunks, rate, device="", timeout=180):
-    """Phát các đoạn PCM S16LE một kênh qua một aplay (device trống = cổng mặc định).
+# Tài khoản chạy trình duyệt kiosk. Nhạc của trình duyệt đi qua PipeWire của tài khoản này và giữ cổng phát.
+KIOSK_USER = os.environ.get("SMILELOG_TV_KIOSK_USER", "smilelog-tv")
 
-    chunks được lấy dần, nên đoạn sau có thể còn đang tạo trong lúc đoạn trước đang phát.
-    Lỗi (sai cổng, cổng đang bận, quá giờ) thì trả False.
-    """
-    output = ["-D", device] if device else []
-    if device.startswith("bluealsa"):
-        # Loa không dây hay nuốt mất đầu câu khi vừa thức: đệm nửa giây im lặng ở hai đầu.
-        silence = bytes(rate // 2 * 2)
-        chunks = itertools.chain([silence], chunks, [silence])
+
+def kiosk_pipewire(user=None):
+    """(uid, gid, thư mục runtime) khi PipeWire của tài khoản kiosk đang chạy, không thì None."""
+    try:
+        import pwd
+        pw = pwd.getpwnam(user or KIOSK_USER)
+    except (ImportError, KeyError):
+        return None
+    runtime = f"/run/user/{pw.pw_uid}"
+    return (pw.pw_uid, pw.pw_gid, runtime) if os.path.exists(os.path.join(runtime, "pipewire-0")) else None
+
+
+def _aplay(chunks, rate, output, timeout, env=None, owner=None):
+    """Một lần chạy aplay. Trả (thành công, thông báo lỗi của aplay)."""
+    extra = {}
+    if owner:  # chạy bằng tài khoản kiosk để nói chuyện với PipeWire của nó
+        extra = {"user": owner[0], "group": owner[1], "extra_groups": []}
     try:
         proc = subprocess.Popen(["aplay", "-q", *output, "-r", str(rate), "-f", "S16_LE", "-t", "raw", "-"],
-                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    except OSError:
-        return False
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                env=env or {**os.environ, "LC_ALL": "C"}, **extra)
+    except (OSError, ValueError):
+        return False, ""
     killer = threading.Timer(timeout, proc.kill)  # card âm thanh treo thì không để aplay nằm mãi
     killer.start()
     try:
@@ -166,6 +176,37 @@ def play(chunks, rate, device="", timeout=180):
                 stream.close()
             except OSError:
                 pass
-    if proc.returncode != 0:  # lỗi của aplay không chứa nội dung thông báo
-        print(error.decode(errors="replace").strip()[:300], file=sys.stderr, flush=True)
-    return proc.returncode == 0
+    return proc.returncode == 0, error.decode(errors="replace").strip()
+
+
+def play(chunks, rate, device="", timeout=180, pipewire=kiosk_pipewire):
+    """Phát các đoạn PCM S16LE một kênh qua một aplay (device trống = cổng mặc định).
+
+    chunks được lấy dần, nên đoạn sau có thể còn đang tạo trong lúc đoạn trước đang phát.
+    Cổng đang bận vì trình duyệt kiosk đang phát nhạc (qua PipeWire) thì đọc qua chính PipeWire đó, ra cùng
+    chỗ với nhạc. Lỗi (sai cổng, cổng đang bận, quá giờ) thì trả False.
+    """
+    output = ["-D", device] if device else []
+    if device.startswith("bluealsa"):
+        # Loa không dây hay nuốt mất đầu câu khi vừa thức: đệm nửa giây im lặng ở hai đầu.
+        silence = bytes(rate // 2 * 2)
+        chunks = itertools.chain([silence], chunks, [silence])
+    chunks = iter(chunks)
+    sent = []  # aplay thoát ngay khi mở cổng lỗi: giữ lại đoạn đã đưa để đọc lại từ đầu
+
+    def recorded():
+        for pcm in chunks:
+            sent.append(pcm)
+            yield pcm
+
+    ok, error = _aplay(recorded(), rate, output, timeout)
+    if not ok and device and "busy" in error.lower():
+        owner = pipewire()
+        if owner:
+            print("Cổng phát đang bận (trình duyệt đang phát tiếng): đọc qua PipeWire của kiosk", file=sys.stderr, flush=True)
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C",
+                   "XDG_RUNTIME_DIR": owner[2], "PIPEWIRE_RUNTIME_DIR": owner[2]}
+            ok, error = _aplay(itertools.chain(sent, chunks), rate, ["-D", "pipewire"], timeout, env, owner)
+    if not ok:  # lỗi của aplay không chứa nội dung thông báo
+        print(error[:300], file=sys.stderr, flush=True)
+    return ok

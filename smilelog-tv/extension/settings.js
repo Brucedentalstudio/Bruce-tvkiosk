@@ -3,7 +3,7 @@
 (() => {
   const BASE = 'http://127.0.0.1:9333';
   const IDLE_CLOSE_MS = 180000; // bỏ đó 3 phút thì đóng, thay đổi chưa lưu bị bỏ
-  const MODE_LABEL = { full: 'Kho việc', tv: 'Màn TV sản xuất', training: 'Đào tạo', media: 'Trình chiếu' };
+  const MODE_LABEL = { full: 'Kho việc', tv: 'Màn TV sản xuất', training: 'Đào tạo', media: 'Trình chiếu', music: 'Nghe nhạc' };
   const SAMPLE_DEFAULT = { quiet: ['22:00', '06:30'], dim: ['22:00', '05:00'] };
   const BT_PREFIX = 'bluealsa:'; // cổng phát là loa Bluetooth
   const BT_ERRORS = {

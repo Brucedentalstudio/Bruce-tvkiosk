@@ -135,7 +135,7 @@ echo "==> Phím tắt và nút đổi chế độ"
 [ -s /etc/smilelog-tv.token ] || (umask 077 && head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >/etc/smilelog-tv.token)
 EXT=/usr/local/share/smilelog-tv/extension
 install -d -m 750 -g "$KIOSK_USER" "$EXT"
-for f in content.js tabs.js settings.html settings.css settings.js; do
+for f in switch.js content.js tabs.js settings.html settings.css settings.js music.html music.css music.js music-bar.js; do
   install -m 640 -g "$KIOSK_USER" "$HERE/extension/$f" "$EXT/"
 done
 # Chromium giữ service worker đã đăng ký trong hồ sơ, đổi số phiên bản trong manifest vẫn chạy mã cũ (đo trên
@@ -402,6 +402,7 @@ Description=Smilelog Màn TV: phím tắt và nút đổi chế độ
 After=sound.target alsa-restore.service
 
 [Service]
+Environment=SMILELOG_TV_KIOSK_USER=$KIOSK_USER
 ExecStart=/usr/local/bin/smilelog-tv-control
 Restart=always
 RestartSec=5

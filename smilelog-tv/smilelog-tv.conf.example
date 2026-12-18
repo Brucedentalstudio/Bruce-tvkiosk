@@ -2,12 +2,13 @@
 # install.sh chép file này sang /etc/smilelog-tv.conf nếu chưa có.
 # Sửa /etc/smilelog-tv.conf xong thì chạy lại: sudo ./install.sh
 
-# Chế độ chạy. Đổi nhanh bằng lệnh (lưu vào file này, giữ sau khi khởi động lại): sudo smilelog-tv mode tv|full|training|media
+# Chế độ chạy. Đổi nhanh bằng lệnh (lưu vào file này, giữ sau khi khởi động lại): sudo smilelog-tv mode tv|full|training|media|music
 #   full : màn chính, mặc định. Mở Kho việc (APP_URL), bấm thao tác được, xoay qua các bước khi không ai dùng.
 #          Không có màn chờ ngoài giờ. Mở màn khác ngoài APP_PATHS quá 2 phút thì quay về APP_URL.
 #   tv   : chỉ chiếu Màn TV sản xuất, ngoài giờ làm chuyển sang màn chờ (nếu đặt giờ làm) (TV treo ở Lab)
 #   training: Đào tạo (cần ENABLE_TRAINING="yes")
 #   media: Trình chiếu (cần ENABLE_MEDIA="yes", xem bên dưới)
+#   music: Nghe nhạc (cần ENABLE_MUSIC="yes", xem bên dưới)
 MODE="full"
 
 # Đổi chế độ ngay trên TV, không cần SSH:
@@ -41,6 +42,12 @@ MEDIA_DRIVE_SYNC_MIN="15"
 MEDIA_USB_DIR="/media/usb"
 # Cổng của dịch vụ Trình chiếu, chỉ nghe trong máy (127.0.0.1).
 MEDIA_PORT="9334"
+
+# Chế độ Nghe nhạc (music): mở trang nhạc (YouTube, YouTube Music, Zing MP3, NhacCuaTui, Spotify, SoundCloud,
+# hoặc gõ địa chỉ) trong trình duyệt kiosk. Bật nhạc rồi chuyển sang Kho việc, Màn TV, Trình chiếu: nhạc vẫn phát ở
+# nền. Chuyển sang Đào tạo, "Mở lại trình duyệt", khởi động lại máy thì nhạc dừng. Không cài thêm gì.
+# "yes" là có thêm chế độ Nghe nhạc trong nút ⇄ và vòng Ctrl+Alt+M (chạy lại sudo ./install.sh nếu máy chưa có bản mới).
+ENABLE_MUSIC="no"
 
 # In phiếu, QR: thêm máy in bằng: sudo smilelog-tv printer add TÊN IP
 # "yes": bấm In là in thẳng ra máy in mặc định, không hiện hộp chọn máy in.
