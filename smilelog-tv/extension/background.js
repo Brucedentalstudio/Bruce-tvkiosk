@@ -29,11 +29,38 @@ async function openSettings() {
 // Lưu trong storage.session (còn khi service worker ngủ dậy, mất khi trình duyệt mở lại: lúc đó nhạc cũng đã tắt).
 const musicTab = () => chrome.storage.session.get('musicTab').then((r) => r.musicTab);
 chrome.tabs.onRemoved.addListener(async (id) => {
-  if (id === (await musicTab())) chrome.storage.session.remove('musicTab');
+  if (id !== (await musicTab())) return;
+  await chrome.storage.session.remove('musicTab');
+  pushMusicState();
 });
 
-// Đang đọc thông báo: tắt tiếng tab nhạc cho nghe rõ, đọc xong bật lại. Người dùng tự tắt tiếng thì để nguyên.
+// Thẻ "Đang phát nhạc nền" (music-card.js) trên các tab khác: trạng thái tab nhạc, báo lại mỗi khi đổi
+// (bắt đầu/ngừng phát, tắt tiếng, đổi bài). Cần quyền "tabs" để đọc tên bài (tiêu đề tab YouTube, Zing MP3...).
+async function musicState() {
+  const id = await musicTab();
+  if (id === undefined) return null;
+  try {
+    const t = await chrome.tabs.get(id);
+    return { audible: !!t.audible, muted: !!(t.mutedInfo && t.mutedInfo.muted), title: t.title || '', ducking };
+  } catch (e) {
+    return null;
+  }
+}
+async function pushMusicState() {
+  const [state, id, tabs] = await Promise.all([musicState(), musicTab(), chrome.tabs.query({})]);
+  for (const t of tabs) {
+    if (t.id !== id) chrome.tabs.sendMessage(t.id, { action: 'musicState', state }).catch(() => {}); // tab không có thẻ
+  }
+}
+chrome.tabs.onUpdated.addListener(async (id, change) => {
+  if (!('audible' in change || 'mutedInfo' in change || 'title' in change)) return;
+  if (id === (await musicTab())) pushMusicState();
+});
+
+// Đang đọc thông báo: tắt tiếng tab nhạc cho nghe rõ, đọc xong bật lại. Người dùng tự tắt tiếng thì để nguyên,
+// kể cả khi họ bấm tắt/bật tiếng trên thẻ nhạc giữa lúc đang đọc (userTouched).
 let ducking = false;
+let userTouched = false;
 async function duckMusic() {
   const id = await musicTab();
   if (ducking || id === undefined) return;
@@ -44,6 +71,7 @@ async function duckMusic() {
     return;
   }
   ducking = true;
+  userTouched = false;
   try {
     await chrome.tabs.update(id, { muted: true });
     const end = Date.now() + 180000;
@@ -57,7 +85,8 @@ async function duckMusic() {
     /* tab nhạc đã đóng */
   } finally {
     ducking = false;
-    chrome.tabs.update(id, { muted: false }).catch(() => {});
+    if (userTouched) pushMusicState(); // bỏ dòng "đang đọc thông báo" trên thẻ, giữ tiếng như người dùng chọn
+    else chrome.tabs.update(id, { muted: false }).catch(() => {});
   }
 }
 
@@ -78,6 +107,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg && msg.action === 'musicHome') {
     musicTab().then((id) => { if (tabId !== undefined && tabId === id) chrome.tabs.update(tabId, { url: MUSIC_PAGE }); });
+    return false;
+  }
+  // Thẻ nhạc nền trên các tab khác: hỏi trạng thái, tắt/bật tiếng, tắt nhạc (đóng tab nhạc).
+  if (msg && msg.action === 'musicNow') {
+    Promise.all([musicTab(), musicState()]).then(([id, state]) => reply({ state: tabId === id ? null : state }));
+    return true;
+  }
+  if (msg && msg.action === 'musicMute') {
+    musicTab().then((id) => {
+      if (id === undefined || tabId === id) return;
+      if (ducking) userTouched = true;
+      chrome.tabs.update(id, { muted: !!msg.muted }).catch(() => {});
+    });
+    return false;
+  }
+  if (msg && msg.action === 'musicStop') {
+    musicTab().then((id) => { if (id !== undefined && tabId !== id) chrome.tabs.remove(id).catch(() => {}); });
     return false;
   }
   // Tab mở thêm (ví dụ "Xem 3D"): kiosk không có thanh tab, nên tabs.js hỏi có cần nút Đóng không.

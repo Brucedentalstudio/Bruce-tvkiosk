@@ -80,6 +80,10 @@ có thêm **"Chuyển sang Nghe nhạc"**, vòng Ctrl+Alt+M có thêm Nghe nhạ
   trang đang phát.
 - Nhạc **dừng** khi: chuyển sang **Đào tạo**, bấm **"Mở lại trình duyệt"** (Ctrl+Alt+R), trình duyệt treo phải mở lại,
   khởi động lại máy (`REBOOT_AT`), lượt cập nhật hằng ngày (`AUTO_UPDATE_AT`).
+- Trên các màn khác, lúc nhạc đang phát có **thẻ nhạc nền** ở góc dưới bên phải: tên bài, mờ đi khi không dùng.
+  Bấm vào thẻ để **Tắt tiếng/Bật tiếng**, **Mở màn Nghe nhạc**, hoặc **Tắt nhạc** (bấm hai lần, đóng hẳn trang nhạc).
+  Nhạc ngừng (tạm dừng, hết bài) 10 giây thì thẻ tự ẩn. Thẻ nằm dưới màn chờ và lớp làm tối ban đêm, mỗi phút dời
+  vài điểm ảnh để không lưu ảnh. Không hiện trên màn chờ ngoài giờ (`screensaver.html`).
 - Có tab nhạc thì đổi giữa các màn trình duyệt không mở lại trình duyệt nữa (chỉ đổi tab, nhanh hơn). Các tab mở
   thêm (ví dụ "Xem 3D") đóng khi đổi màn.
 - Đang có tab nhạc thì lượt kiểm tra bản mới (`AUTO_UPDATE_CHECK_MIN`) bỏ qua, để không cắt nhạc giữa chừng.

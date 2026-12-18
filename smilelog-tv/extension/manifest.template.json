@@ -4,11 +4,11 @@
   "version": "1.0",
   "description": "Nút nổi để đổi chế độ màn hình (Kho việc, Màn TV, Trình chiếu, Nghe nhạc) ngay trên màn hình.",
   "background": { "service_worker": "background.js" },
-  "permissions": ["storage"],
+  "permissions": ["storage", "tabs"],
   "host_permissions": ["http://127.0.0.1:9333/*"],
   "content_scripts": [
     { "matches": [], "js": ["switch.js", "content.js"], "run_at": "document_idle" },
     { "matches": ["<all_urls>"], "js": ["tabs.js"], "run_at": "document_idle" },
-    { "matches": ["<all_urls>"], "js": ["switch.js", "music-bar.js"], "run_at": "document_idle" }
+    { "matches": ["<all_urls>"], "js": ["switch.js", "music-bar.js", "music-card.js"], "run_at": "document_idle" }
   ]
 }
