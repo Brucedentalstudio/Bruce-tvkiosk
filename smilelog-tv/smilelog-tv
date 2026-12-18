@@ -400,6 +400,12 @@ cmd_browser() {
   fi
   # KIOSK_PRINTING="yes": bấm In là in thẳng ra máy in mặc định, không hiện hộp chọn.
   if [ "${KIOSK_PRINTING:-no}" = yes ]; then ext+=(--kiosk-printing); fi
+  # Nghe nhạc: không mở thẳng trang tiện ích từ dòng lệnh. Lúc đó tiện ích chưa nạp xong nên Chromium chặn trang
+  # ("Blocked by Chromium", đo trên Chromium 156). Mở about:blank; tiện ích nạp xong tự đưa tab đó sang music.html
+  # (background.js), không được thì watchdog mở trang chọn nhạc.
+  local url
+  url=$(desired_url)
+  [ "$MODE" != music ] || url=about:blank
   exec "$browser" "${ext[@]}" \
     --kiosk --ozone-platform="$DISPLAY_SERVER" \
     --user-data-dir="$PROFILE" \
@@ -410,7 +416,7 @@ cmd_browser() {
     --check-for-update-interval=31536000 \
     --overscroll-history-navigation=0 --disable-pinch \
     --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-    "$(desired_url)"
+    "$url"
 }
 
 # Chạy bên trong Xorg (xinit gọi). Kết thúc khi Chromium thoát, systemd sẽ mở lại cả phiên.
