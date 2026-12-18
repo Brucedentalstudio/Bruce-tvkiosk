@@ -40,6 +40,10 @@ MEDIA_BIN=${SMILELOG_TV_MEDIA_BIN:-/usr/local/bin/smilelog-tv-media}
 # Chế độ Nghe nhạc (music): một tab nhạc trong chính trình duyệt kiosk. Đổi sang màn khác (trừ Đào tạo) chỉ đổi
 # tab, không mở lại trình duyệt, nên nhạc vẫn phát. File này ghi id (DevTools) của tab nhạc.
 MUSIC_TARGET_FILE="$STATE/music-target"
+# Tài khoản chạy kiosk (install.sh: KIOSK_USER): trình duyệt phát tiếng qua PipeWire của tài khoản này.
+KIOSK_USER=${SMILELOG_TV_KIOSK_USER:-smilelog-tv}
+ASOUND=${SMILELOG_TV_ASOUND:-/proc/asound}
+USER_RUN=${SMILELOG_TV_USER_RUN:-/run/user}
 
 log() { logger -t smilelog-tv -- "$*" 2>/dev/null || true; echo "$*" >&2; }
 
@@ -211,6 +215,50 @@ show_mode_page() {
       curl -fsS --max-time 5 -o /dev/null "$DEVTOOLS/json/close/$id" 2>/dev/null || true
     fi
   done
+}
+
+# Tiếng của trình duyệt (nhạc, video Trình chiếu) đi qua PipeWire của tài khoản kiosk, và WirePlumber tự chọn cấu hình
+# Analog của card: TV nối HDMI không nghe thấy. NOTIFY_AUDIO_DEVICE là cổng HDMI của card Intel HDA (hw/plughw,
+# DEV=3, 7, 8, 9, 10) thì chuyển card đó sang cấu hình HDMI tương ứng, giữ micro analog nếu cấu hình có.
+# Watchdog gọi mỗi phút: tắt/bật TV làm WirePlumber chọn lại Analog thì phút sau sửa lại.
+# BROWSER_AUDIO="system": để nguyên cấu hình WirePlumber chọn (ví dụ loa cắm jack 3.5mm).
+hdmi_profile() {
+  case "$1" in
+    3) echo hdmi-stereo ;;
+    7) echo hdmi-stereo-extra1 ;;
+    8) echo hdmi-stereo-extra2 ;;
+    9) echo hdmi-stereo-extra3 ;;
+    10) echo hdmi-stereo-extra4 ;;
+    *) return 1 ;;
+  esac
+}
+audio_route() {
+  local card want uid pick id index name cur
+  [ "${BROWSER_AUDIO:-notify}" = notify ] || return 0
+  [[ "${NOTIFY_AUDIO_DEVICE:-}" =~ ^(plug)?hw:(CARD=)?([A-Za-z0-9_]+),(DEV=)?([0-9]+)$ ]] || return 0
+  card=${BASH_REMATCH[3]}
+  want=$(hdmi_profile "${BASH_REMATCH[5]}") || return 0
+  # CARD=PCH -> số card (PipeWire ghi số này trong api.alsa.card)
+  [[ "$card" =~ ^[0-9]+$ ]] || card=$(readlink "$ASOUND/$card" 2>/dev/null | sed -n 's/^card\([0-9]\{1,\}\)$/\1/p')
+  [ -n "$card" ] || return 0
+  uid=$(id -u "$KIOSK_USER" 2>/dev/null) || return 0
+  [ -S "$USER_RUN/$uid/pipewire-0" ] || return 0
+  local as=(runuser -u "$KIOSK_USER" -- env XDG_RUNTIME_DIR="$USER_RUN/$uid")
+  pick=$(timeout 10 "${as[@]}" pw-dump 2>/dev/null | jq -r --arg card "$card" --arg want "output:$want" '
+    [.[] | select(.type == "PipeWire:Interface:Device" and .info.props["media.class"] == "Audio/Device"
+                  and ((.info.props["api.alsa.card"] // .info.props["alsa.card"] // "") | tostring) == $card)][0] // empty
+    | .id as $id | (.info.params.Profile[0].name // "") as $cur
+    | select(($cur == $want or ($cur | startswith($want + "+"))) | not)
+    | [.info.params.EnumProfile[]? | select(.available != "no" and (.name == $want + "+input:analog-stereo" or .name == $want))]
+    | sort_by(-(.name | length)) | .[0] // empty
+    | "\($id) \(.index) \(.name) \($cur)"' 2>/dev/null) || return 0
+  [ -n "$pick" ] || return 0
+  read -r id index name cur <<<"$pick"
+  if timeout 10 "${as[@]}" wpctl set-profile "$id" "$index" >/dev/null 2>&1; then
+    log "Tiếng trình duyệt ra HDMI như giọng đọc (${NOTIFY_AUDIO_DEVICE}): card $card $name (trước: ${cur:-?})"
+  else
+    log "Không chuyển được card $card sang $name"
+  fi
 }
 
 # Watchdog thấy màn sai (trang lạ, đổi giờ làm): có tab nhạc thì mở lại màn đúng mà giữ nhạc, không thì mở lại trình duyệt.
@@ -390,6 +438,7 @@ cmd_watchdog() {
   # Chế độ Đào tạo: không có kiosk để giám sát.
   [ "$MODE" = training ] && return 0
   mkdir -p "$STATE"
+  audio_route || true
   local json url
   if ! json=$(curl -fsS --max-time 5 "$DEVTOOLS/json/list" 2>/dev/null); then
     # Chromium chưa lên hoặc đã treo. Cho 3 phút trước khi mở lại (lúc khởi động máy cần thời gian).

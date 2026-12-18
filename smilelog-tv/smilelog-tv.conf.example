@@ -48,6 +48,10 @@ MEDIA_PORT="9334"
 # nền. Chuyển sang Đào tạo, "Mở lại trình duyệt", khởi động lại máy thì nhạc dừng. Không cài thêm gì.
 # "yes" là có thêm chế độ Nghe nhạc trong nút ⇄ và vòng Ctrl+Alt+M (chạy lại sudo ./install.sh nếu máy chưa có bản mới).
 ENABLE_MUSIC="no"
+# Tiếng của trình duyệt (Nghe nhạc, video Trình chiếu) đi qua PipeWire, mà PipeWire tự chọn cổng Analog (jack 3.5mm).
+# "notify" (mặc định): NOTIFY_AUDIO_DEVICE là cổng HDMI (ví dụ plughw:CARD=PCH,DEV=3) thì watchdog chuyển card sang
+# HDMI đó mỗi phút nếu bị đổi lại, để nhạc ra loa TV cùng chỗ với giọng đọc. "system": để nguyên PipeWire chọn.
+BROWSER_AUDIO="notify"
 
 # In phiếu, QR: thêm máy in bằng: sudo smilelog-tv printer add TÊN IP
 # "yes": bấm In là in thẳng ra máy in mặc định, không hiện hộp chọn máy in.

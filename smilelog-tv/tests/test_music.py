@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -52,11 +53,11 @@ def page(tid, url):
     return {"id": tid, "type": "page", "url": url}
 
 
-def functions():
+def functions(names=FUNCS):
     with open(SCRIPT, encoding="utf-8") as f:
         src = f.read()
     out = []
-    for name in FUNCS:
+    for name in names:
         m = (re.search(r"^%s\(\) \{[^\n]*\}$" % name, src, re.M)
              or re.search(r"^%s\(\) \{\n.*?^\}$" % name, src, re.S | re.M))
         assert m, name
@@ -100,6 +101,7 @@ class Music(unittest.TestCase):
         prog = "\n".join([
             functions(),
             'restart_browser() { echo "restart: $*" >>"$T/calls"; }',
+            "audio_route() { :; }",
             "STATE=%s; MUSIC_TARGET_FILE=$STATE/music-target; EXTENSION=%s" % (self.state, self.ext),
             "DEVTOOLS=http://127.0.0.1:9222; MEDIA_URL=http://127.0.0.1:9334/",
             "SAVER_URL=file:///saver.html; LOGIN_PATTERN=login; EXPECTED_PATH=/production-tv",
@@ -198,6 +200,98 @@ class Music(unittest.TestCase):
         self.pages(page(KHO, "https://other.example/"))
         self.bash("cmd_watchdog; cmd_watchdog", mode="full")
         self.assertEqual(self.read("calls")[:1], ["restart:"])
+
+
+# Thiết bị PipeWire giả (giống pw-dump trên máy thật: card PCH số 0, đang ở Analog).
+def audio_device(card="0", current="output:analog-stereo+input:analog-stereo", hdmi="yes"):
+    names = [("off", "yes"), ("output:analog-stereo+input:analog-stereo", "yes"), ("output:analog-stereo", "yes"),
+             ("output:hdmi-stereo+input:analog-stereo", hdmi), ("output:hdmi-stereo", hdmi),
+             ("output:hdmi-stereo-extra1+input:analog-stereo", "no"), ("output:hdmi-stereo-extra1", "no")]
+    return [{"id": 56, "type": "PipeWire:Interface:Device",
+             "info": {"props": {"media.class": "Audio/Device", "api.alsa.card": card,
+                                "device.name": "alsa_card.pci-0000_00_1f.3"},
+                      "params": {"Profile": [{"index": 1, "name": current}],
+                                 "EnumProfile": [{"index": i, "name": n, "available": a}
+                                                 for i, (n, a) in enumerate(names)]}}},
+            {"id": 52, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink"}}}]
+
+
+class AudioRoute(unittest.TestCase):
+    """Tiếng trình duyệt ra cùng cổng HDMI với giọng đọc: watchdog chuyển cấu hình card PipeWire của kiosk."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        bin_dir = os.path.join(self.t, "bin")
+        os.mkdir(bin_dir)
+        stubs = {
+            # runuser -u USER -- lệnh...: chạy thẳng lệnh, ghi lại môi trường XDG_RUNTIME_DIR
+            "runuser": '#!/bin/bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n',
+            "pw-dump": '#!/bin/bash\necho "XDG=$XDG_RUNTIME_DIR" >>"$T/env"; cat "$T/dump.json"\n',
+            "wpctl": '#!/bin/bash\necho "$*" >>"$T/wpctl"\n',
+            "logger": "#!/bin/sh\n",
+        }
+        for name, body in stubs.items():
+            p = os.path.join(bin_dir, name)
+            with open(p, "w") as f:
+                f.write(body)
+            os.chmod(p, 0o755)
+        self.asound = os.path.join(self.t, "asound")
+        os.mkdir(self.asound)
+        os.symlink("card0", os.path.join(self.asound, "PCH"))
+        self.run_dir = os.path.join(self.t, "run")
+        os.makedirs(os.path.join(self.run_dir, str(os.getuid())))
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.bind(os.path.join(self.run_dir, str(os.getuid()), "pipewire-0"))
+        self.env = dict(os.environ, T=self.t, PATH=bin_dir + ":" + os.environ["PATH"])
+
+    def tearDown(self):
+        self.sock.close()
+        shutil.rmtree(self.t)
+
+    def route(self, device="plughw:CARD=PCH,DEV=3", dump=None, browser_audio="notify"):
+        with open(os.path.join(self.t, "dump.json"), "w") as f:
+            json.dump(audio_device() if dump is None else dump, f)
+        prog = "\n".join([
+            functions(("log", "hdmi_profile", "audio_route")),
+            "KIOSK_USER=$(id -un); ASOUND=%s; USER_RUN=%s" % (self.asound, self.run_dir),
+            "NOTIFY_AUDIO_DEVICE=%s; BROWSER_AUDIO=%s" % (device, browser_audio),
+            "audio_route",
+        ])
+        r = subprocess.run(["bash", "-euc", prog], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        p = os.path.join(self.t, "wpctl")
+        if not os.path.exists(p):
+            return [], r.stderr
+        with open(p) as f:
+            return f.read().split("\n")[:-1], r.stderr
+
+    def test_hdmi_notify_device_switches_card_to_hdmi_keeping_mic(self):
+        calls, err = self.route()
+        self.assertEqual(calls, ["set-profile 56 3"])
+        self.assertIn("output:hdmi-stereo+input:analog-stereo", err)
+        with open(os.path.join(self.t, "env")) as f:
+            self.assertEqual(f.read().strip(), "XDG=%s/%d" % (self.run_dir, os.getuid()))
+
+    def test_already_on_hdmi_does_nothing(self):
+        self.assertEqual(self.route(dump=audio_device(current="output:hdmi-stereo"))[0], [])
+        self.assertEqual(self.route(dump=audio_device(current="output:hdmi-stereo+input:analog-stereo"))[0], [])
+
+    def test_card_by_number_and_second_hdmi_port(self):
+        # DEV=7 là HDMI 2 (extra1): trên máy này cổng đó không cắm (available=no) nên không đổi.
+        self.assertEqual(self.route(device="hw:0,7")[0], [])
+        self.assertEqual(self.route(device="hw:0,3")[0], ["set-profile 56 3"])
+
+    def test_left_alone_when_not_hdmi_or_disabled(self):
+        for device in ("plughw:CARD=PCH,DEV=0", "default", "bluealsa", ""):
+            self.assertEqual(self.route(device=device)[0], [], device)
+        self.assertEqual(self.route(browser_audio="system")[0], [])
+        self.assertEqual(self.route(dump=audio_device(hdmi="no"))[0], [])  # TV tắt: HDMI không có
+        self.assertEqual(self.route(dump=audio_device(card="1"))[0], [])  # card khác
+
+    def test_no_kiosk_pipewire_is_quiet(self):
+        self.sock.close()
+        os.remove(os.path.join(self.run_dir, str(os.getuid()), "pipewire-0"))
+        self.assertEqual(self.route()[0], [])
 
 
 if __name__ == "__main__":

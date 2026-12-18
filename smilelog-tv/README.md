@@ -89,8 +89,10 @@ có thêm **"Chuyển sang Nghe nhạc"**, vòng Ctrl+Alt+M có thêm Nghe nhạ
 - Đang có tab nhạc thì lượt kiểm tra bản mới (`AUTO_UPDATE_CHECK_MIN`) bỏ qua, để không cắt nhạc giữa chừng.
 - Lúc máy đọc thông báo, tab nhạc tạm tắt tiếng rồi tự bật lại. Nếu nhạc đang giữ cổng HDMI, giọng đọc đi qua
   PipeWire của trình duyệt, ra cùng loa với nhạc.
-- Nhạc phát ra cổng âm thanh mặc định của trình duyệt (PipeWire), không theo `NOTIFY_AUDIO_DEVICE` và chưa ra loa
-  Bluetooth. Không nghe thấy trên TV thì gửi kết quả `sudo -u smilelog-tv XDG_RUNTIME_DIR=/run/user/$(id -u smilelog-tv) wpctl status` cho người hỗ trợ.
+- Nhạc phát qua PipeWire của trình duyệt. PipeWire tự chọn cổng Analog (jack 3.5mm), nên khi `NOTIFY_AUDIO_DEVICE` là
+  cổng HDMI (ví dụ `plughw:CARD=PCH,DEV=3`), watchdog chuyển card sang cấu hình HDMI đó trong vòng 1 phút (và chuyển
+  lại nếu tắt/bật TV làm PipeWire đổi). Loa cắm jack thì đặt `BROWSER_AUDIO="system"`. Nhạc chưa ra loa Bluetooth.
+  Không nghe thấy trên TV thì gửi kết quả `sudo -u smilelog-tv XDG_RUNTIME_DIR=/run/user/$(id -u smilelog-tv) wpctl status` cho người hỗ trợ.
 
 Muốn thêm màn cho chế độ `full` thì thêm đường dẫn (phần sau dấu `#` trên thanh địa chỉ) vào
 `APP_PATHS` trong `/etc/smilelog-tv.conf`, ví dụ `APP_PATHS="/orders /kho-viec /today/mine"`.
